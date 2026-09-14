@@ -317,6 +317,55 @@ class _HomeScreenState extends State<HomeScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   const Divider(height: 12),
+                  // Smart Forecast Today Banner
+                  if (provider.todayForecastWeatherTags.isNotEmpty) ...[
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: colorScheme.primaryContainer.withOpacity(0.45),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: colorScheme.primary.withOpacity(0.3)),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.bolt_rounded, size: 16, color: colorScheme.primary),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  "Today's Atmospheric Forecast",
+                                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: colorScheme.primary),
+                                ),
+                                Text(
+                                  provider.todayForecastWeatherTags.map((t) => t.name).join(" • "),
+                                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: colorScheme.onSurface),
+                                ),
+                              ],
+                            ),
+                          ),
+                          FilledButton.tonalIcon(
+                            icon: const Icon(Icons.auto_awesome_rounded, size: 12),
+                            label: const Text('Auto-Fill', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                            style: FilledButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0),
+                            ),
+                            onPressed: () {
+                              setState(() {
+                                for (var t in provider.todayForecastWeatherTags) {
+                                  if (t.id != null) _selectedWeatherTagIds.add(t.id!);
+                                }
+                              });
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   if (provider.weatherTags.isEmpty)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 4),
@@ -331,11 +380,15 @@ class _HomeScreenState extends State<HomeScreen> {
                       runSpacing: 6,
                       children: provider.weatherTags.map((tag) {
                         final isSelected = _selectedWeatherTagIds.contains(tag.id);
+                        final isForecastedToday = provider.todayForecastWeatherTags.any((t) => t.id == tag.id);
                         return FilterChip(
                           visualDensity: VisualDensity.compact,
                           selected: isSelected,
                           showCheckmark: true,
                           checkmarkColor: colorScheme.onPrimary,
+                          avatar: isForecastedToday
+                              ? Icon(Icons.bolt_rounded, size: 14, color: isSelected ? colorScheme.onPrimary : colorScheme.primary)
+                              : null,
                           label: Text(tag.name),
                           labelStyle: TextStyle(
                             fontSize: 11,
@@ -347,7 +400,12 @@ class _HomeScreenState extends State<HomeScreen> {
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(16),
                             side: BorderSide(
-                              color: isSelected ? colorScheme.primary : colorScheme.outline.withOpacity(0.2),
+                              color: isSelected
+                                  ? colorScheme.primary
+                                  : isForecastedToday
+                                      ? colorScheme.primary.withOpacity(0.5)
+                                      : colorScheme.outline.withOpacity(0.2),
+                              width: isForecastedToday ? 1.5 : 1.0,
                             ),
                           ),
                           onSelected: (selected) {

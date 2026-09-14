@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:crows_nest/models/weather_tag_rule.dart';
 
 class WeatherTag {
   final int? id;
@@ -12,6 +13,10 @@ class WeatherTag {
     this.icon = 'tag',
     required this.recurrenceRule,
   });
+
+  WeatherTagRule get rule => WeatherTagRule.fromJson(recurrenceRule);
+
+  bool matches(DateTime date) => rule.matches(date);
 
   Map<String, dynamic> toMap() {
     return {
@@ -28,6 +33,20 @@ class WeatherTag {
       name: map['name'],
       icon: map['icon'] ?? 'tag',
       recurrenceRule: map['recurrenceRule'] ?? '{}',
+    );
+  }
+
+  WeatherTag copyWith({
+    int? id,
+    String? name,
+    String? icon,
+    String? recurrenceRule,
+  }) {
+    return WeatherTag(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      icon: icon ?? this.icon,
+      recurrenceRule: recurrenceRule ?? this.recurrenceRule,
     );
   }
 }

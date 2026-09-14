@@ -83,6 +83,23 @@ class CalendarProvider extends ChangeNotifier {
     _loadAllData();
   }
 
+  /// Returns all WeatherTags whose smart rules match the given date
+  List<WeatherTag> getForecastWeatherTagsForDate(DateTime date) {
+    return _weatherTags.where((tag) => tag.matches(date)).toList();
+  }
+
+  /// Returns smart forecasted weather tags for the currently selected date
+  List<WeatherTag> get todayForecastWeatherTags => getForecastWeatherTagsForDate(_currentDate);
+
+  /// Automatically charts the course using the smart forecasted weather tags for current date
+  Future<void> chartForecastForCurrentDate() async {
+    final forecastTagIds = todayForecastWeatherTags
+        .where((t) => t.id != null)
+        .map((t) => t.id!)
+        .toList();
+    await chartTheCourse(forecastTagIds);
+  }
+
   Future<void> addBlock(Block block) async {
     await _db.insertBlock(block);
     await _loadAllData();

@@ -3,8 +3,10 @@ import 'package:provider/provider.dart';
 import 'package:crows_nest/providers/calendar_provider.dart';
 import 'package:crows_nest/providers/theme_provider.dart';
 import 'package:crows_nest/models/weather_tag.dart';
+import 'package:crows_nest/models/weather_tag_rule.dart';
 import 'package:crows_nest/screens/export_import_dialog.dart';
 import 'package:crows_nest/services/sound_service.dart';
+import 'package:intl/intl.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({Key? key}) : super(key: key);
@@ -199,24 +201,62 @@ class SettingsScreen extends StatelessWidget {
                   ),
                 ),
               ...provider.weatherTags.map((tag) {
+                final rule = tag.rule;
+                final isAuto = rule.type != WeatherRuleType.none;
                 return Card(
                   margin: const EdgeInsets.only(bottom: 8),
                   child: ListTile(
                     leading: CircleAvatar(
-                      backgroundColor: colorScheme.primaryContainer,
-                      child: Icon(_getIconData(tag.icon), color: colorScheme.onPrimaryContainer, size: 20),
+                      backgroundColor: isAuto ? colorScheme.primaryContainer : colorScheme.surfaceContainerHighest,
+                      child: Icon(_getIconData(tag.icon), color: isAuto ? colorScheme.onPrimaryContainer : colorScheme.onSurfaceVariant, size: 20),
                     ),
-                    title: Text(tag.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                    subtitle: Text('Icon: ${tag.icon}', style: const TextStyle(fontSize: 12)),
+                    title: Row(
+                      children: [
+                        Expanded(child: Text(tag.name, style: const TextStyle(fontWeight: FontWeight.w600))),
+                        if (isAuto)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: colorScheme.primary.withOpacity(0.12),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: colorScheme.primary.withOpacity(0.3)),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.bolt_rounded, size: 12, color: colorScheme.primary),
+                                const SizedBox(width: 2),
+                                Text(
+                                  'Smart Rule',
+                                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: colorScheme.primary),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                    subtitle: Padding(
+                      padding: const EdgeInsets.only(top: 3.0),
+                      child: Text(
+                        rule.description,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isAuto ? colorScheme.primary : colorScheme.onSurfaceVariant,
+                          fontWeight: isAuto ? FontWeight.w500 : FontWeight.normal,
+                        ),
+                      ),
+                    ),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         IconButton(
                           icon: const Icon(Icons.edit_outlined),
+                          tooltip: 'Edit Rule',
                           onPressed: () => _showAddEditDialog(context, provider, tag: tag),
                         ),
                         IconButton(
                           icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+                          tooltip: 'Delete Tag',
                           onPressed: () => provider.deleteWeatherTag(tag.id!),
                         ),
                       ],
@@ -416,13 +456,56 @@ class _WeatherTagDialogState extends State<_WeatherTagDialog> {
   late TextEditingController _nameController;
   late String _selectedIcon;
 
-  final List<String> _iconOptions = ['sunny', 'cloudy', 'rain', 'snow', 'wind', 'star', 'tag'];
+  // Smart Rule State
+  late WeatherRuleType _ruleType;
+  late MonthPeriodType _periodType;
+  int _periodParamN = 3;
+  int _periodStartDay = 1;
+  int _periodEndDay = 7;
+  List<int> _selectedMonthDays = [];
+  bool _isLastDayOfMonth = false;
+  List<int> _selectedWeekdays = [1, 2, 3, 4, 5];
+  int _ordinal = 1;
+  int _nthWeekday = 1;
+  int _intervalWeeks = 2;
+
+  final List<String> _iconOptions = [
+    'tag',
+    'sunny',
+    'cloudy',
+    'rain',
+    'snow',
+    'wind',
+    'star',
+    'attach_money',
+    'home',
+    'work',
+    'beach_access',
+    'fitness_center',
+    'school',
+    'local_mall',
+  ];
 
   @override
   void initState() {
     super.initState();
     _nameController = TextEditingController(text: widget.tag?.name ?? '');
     _selectedIcon = _iconOptions.contains(widget.tag?.icon) ? widget.tag!.icon : 'tag';
+
+    final initialRule = widget.tag?.rule ?? const WeatherTagRule(type: WeatherRuleType.none);
+    _ruleType = initialRule.type;
+    _periodType = initialRule.periodType ?? MonthPeriodType.lastWeek;
+    _periodParamN = initialRule.periodParamN ?? 3;
+    _periodStartDay = initialRule.periodStartDay ?? 1;
+    _periodEndDay = initialRule.periodEndDay ?? 7;
+    _selectedMonthDays = List<int>.from(initialRule.specificDays);
+    _isLastDayOfMonth = initialRule.isLastDayOfMonth;
+    _selectedWeekdays = initialRule.weekdays.isNotEmpty
+        ? List<int>.from(initialRule.weekdays)
+        : [1, 2, 3, 4, 5];
+    _ordinal = initialRule.ordinal ?? 1;
+    _nthWeekday = initialRule.nthWeekday ?? 1;
+    _intervalWeeks = initialRule.intervalWeeks ?? 2;
   }
 
   @override
@@ -431,13 +514,64 @@ class _WeatherTagDialogState extends State<_WeatherTagDialog> {
     super.dispose();
   }
 
+  WeatherTagRule _buildCurrentRule() {
+    switch (_ruleType) {
+      case WeatherRuleType.none:
+        return const WeatherTagRule(type: WeatherRuleType.none);
+
+      case WeatherRuleType.monthPeriod:
+        return WeatherTagRule(
+          type: WeatherRuleType.monthPeriod,
+          periodType: _periodType,
+          periodParamN: _periodParamN,
+          periodStartDay: _periodStartDay,
+          periodEndDay: _periodEndDay,
+        );
+
+      case WeatherRuleType.monthDays:
+        return WeatherTagRule(
+          type: WeatherRuleType.monthDays,
+          specificDays: _selectedMonthDays,
+          isLastDayOfMonth: _isLastDayOfMonth,
+        );
+
+      case WeatherRuleType.weekdays:
+        return WeatherTagRule(
+          type: WeatherRuleType.weekdays,
+          weekdays: _selectedWeekdays,
+        );
+
+      case WeatherRuleType.nthWeekday:
+        return WeatherTagRule(
+          type: WeatherRuleType.nthWeekday,
+          ordinal: _ordinal,
+          nthWeekday: _nthWeekday,
+        );
+
+      case WeatherRuleType.intervalWeeks:
+        return WeatherTagRule(
+          type: WeatherRuleType.intervalWeeks,
+          intervalWeeks: _intervalWeeks,
+          anchorDate: DateTime.now(),
+          weekdays: _selectedWeekdays,
+        );
+
+      case WeatherRuleType.quarterly:
+        return WeatherTagRule(
+          type: WeatherRuleType.quarterly,
+          specificDays: _selectedMonthDays,
+        );
+    }
+  }
+
   void _submit() {
     if (_formKey.currentState!.validate()) {
+      final rule = _buildCurrentRule();
       final tag = WeatherTag(
         id: widget.tag?.id,
         name: _nameController.text.trim(),
         icon: _selectedIcon,
-        recurrenceRule: widget.tag?.recurrenceRule ?? '{}',
+        recurrenceRule: rule.toJson(),
       );
 
       if (widget.tag == null) {
@@ -451,41 +585,397 @@ class _WeatherTagDialogState extends State<_WeatherTagDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final currentRule = _buildCurrentRule();
+    final nextOccurrences = currentRule.getNextOccurrences(count: 5);
+
     return AlertDialog(
-      title: Text(widget.tag == null ? 'Add Weather Tag' : 'Edit Weather Tag'),
-      content: Form(
-        key: _formKey,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextFormField(
-              controller: _nameController,
-              decoration: const InputDecoration(
-                labelText: 'Tag Name',
-                hintText: 'e.g. Weekend, Sick Day',
-                border: OutlineInputBorder(),
-              ),
-              validator: (val) => val == null || val.isEmpty ? 'Required' : null,
+      title: Text(widget.tag == null ? 'Add Smart Weather Tag' : 'Edit Smart Weather Tag'),
+      content: SizedBox(
+        width: MediaQuery.of(context).size.width * 0.9,
+        child: SingleChildScrollView(
+          child: Form(
+            key: _formKey,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Tag Name
+                TextFormField(
+                  controller: _nameController,
+                  decoration: const InputDecoration(
+                    labelText: 'Tag Name',
+                    hintText: 'e.g. Salary Week, Rent Due, Weekend',
+                    border: OutlineInputBorder(),
+                    prefixIcon: Icon(Icons.label_rounded),
+                  ),
+                  validator: (val) => val == null || val.isEmpty ? 'Required' : null,
+                ),
+                const SizedBox(height: 14),
+
+                // Icon Dropdown
+                DropdownButtonFormField<String>(
+                  value: _selectedIcon,
+                  decoration: const InputDecoration(
+                    labelText: 'Tag Icon',
+                    border: OutlineInputBorder(),
+                    prefixIcon: Icon(Icons.palette_outlined),
+                  ),
+                  items: _iconOptions.map((iconStr) {
+                    return DropdownMenuItem(
+                      value: iconStr,
+                      child: Row(
+                        children: [
+                          Icon(_getIconForOption(iconStr), size: 18, color: colorScheme.primary),
+                          const SizedBox(width: 8),
+                          Text(iconStr),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                  onChanged: (val) => setState(() => _selectedIcon = val!),
+                ),
+                const SizedBox(height: 18),
+                const Divider(),
+                const SizedBox(height: 8),
+
+                // Smart Scheduling Rule Section
+                Row(
+                  children: [
+                    Icon(Icons.bolt_rounded, color: colorScheme.primary, size: 20),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Smart Scheduling Rule',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: colorScheme.primary),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Program when this weather tag automatically applies (e.g. Salary review in last week of month, Rent received in first week).',
+                  style: TextStyle(fontSize: 11, color: colorScheme.onSurfaceVariant),
+                ),
+                const SizedBox(height: 10),
+
+                // Rule Type Dropdown
+                DropdownButtonFormField<WeatherRuleType>(
+                  value: _ruleType,
+                  decoration: const InputDecoration(
+                    labelText: 'Rule Pattern',
+                    border: OutlineInputBorder(),
+                    contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  ),
+                  items: const [
+                    DropdownMenuItem(
+                      value: WeatherRuleType.none,
+                      child: Text('Manual only (No auto-rule)'),
+                    ),
+                    DropdownMenuItem(
+                      value: WeatherRuleType.monthPeriod,
+                      child: Text('📅 Month Period (First/Last Week, Mid-Month)'),
+                    ),
+                    DropdownMenuItem(
+                      value: WeatherRuleType.monthDays,
+                      child: Text('📌 Specific Days of Month (1st, 15th, Last)'),
+                    ),
+                    DropdownMenuItem(
+                      value: WeatherRuleType.weekdays,
+                      child: Text('⚓ Weekday Pattern (Mon-Fri, Weekends)'),
+                    ),
+                    DropdownMenuItem(
+                      value: WeatherRuleType.nthWeekday,
+                      child: Text('🧭 N-th Weekday (1st Monday, Last Friday)'),
+                    ),
+                    DropdownMenuItem(
+                      value: WeatherRuleType.intervalWeeks,
+                      child: Text('🌊 Every N Weeks (Bi-weekly)'),
+                    ),
+                    DropdownMenuItem(
+                      value: WeatherRuleType.quarterly,
+                      child: Text('🏆 Quarterly (Jan, Apr, Jul, Oct)'),
+                    ),
+                  ],
+                  onChanged: (val) => setState(() => _ruleType = val!),
+                ),
+                const SizedBox(height: 12),
+
+                // Parameters based on chosen Rule Type
+                if (_ruleType == WeatherRuleType.monthPeriod) ...[
+                  DropdownButtonFormField<MonthPeriodType>(
+                    value: _periodType,
+                    decoration: const InputDecoration(
+                      labelText: 'Month Window Preset',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                        value: MonthPeriodType.lastWeek,
+                        child: Text('💰 Last Week of Month (Last 7 Days)'),
+                      ),
+                      DropdownMenuItem(
+                        value: MonthPeriodType.firstWeek,
+                        child: Text('🏠 First Week of Month (Days 1–7)'),
+                      ),
+                      DropdownMenuItem(
+                        value: MonthPeriodType.midMonth,
+                        child: Text('🗓️ Mid-Month (Days 10–20)'),
+                      ),
+                      DropdownMenuItem(
+                        value: MonthPeriodType.lastNDays,
+                        child: Text('⏳ Last N Days of Month'),
+                      ),
+                      DropdownMenuItem(
+                        value: MonthPeriodType.firstNDays,
+                        child: Text('🌅 First N Days of Month'),
+                      ),
+                    ],
+                    onChanged: (val) => setState(() => _periodType = val!),
+                  ),
+                  if (_periodType == MonthPeriodType.lastNDays || _periodType == MonthPeriodType.firstNDays) ...[
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        const Text('Number of days (N):', style: TextStyle(fontSize: 12)),
+                        const Spacer(),
+                        IconButton(
+                          icon: const Icon(Icons.remove_circle_outline),
+                          onPressed: _periodParamN > 1 ? () => setState(() => _periodParamN--) : null,
+                        ),
+                        Text('$_periodParamN days', style: const TextStyle(fontWeight: FontWeight.bold)),
+                        IconButton(
+                          icon: const Icon(Icons.add_circle_outline),
+                          onPressed: _periodParamN < 15 ? () => setState(() => _periodParamN++) : null,
+                        ),
+                      ],
+                    ),
+                  ],
+                ] else if (_ruleType == WeatherRuleType.monthDays) ...[
+                  SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Matches Last Day of Month (28/30/31)', style: TextStyle(fontSize: 12)),
+                    value: _isLastDayOfMonth,
+                    onChanged: (val) => setState(() => _isLastDayOfMonth = val),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text('Select Specific Calendar Days:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 4,
+                    runSpacing: 4,
+                    children: List.generate(31, (index) {
+                      final dayNum = index + 1;
+                      final isSelected = _selectedMonthDays.contains(dayNum);
+                      return FilterChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text('$dayNum', style: const TextStyle(fontSize: 11)),
+                        selected: isSelected,
+                        onSelected: (selected) {
+                          setState(() {
+                            if (selected) {
+                              _selectedMonthDays.add(dayNum);
+                              _selectedMonthDays.sort();
+                            } else {
+                              _selectedMonthDays.remove(dayNum);
+                            }
+                          });
+                        },
+                      );
+                    }),
+                  ),
+                ] else if (_ruleType == WeatherRuleType.weekdays) ...[
+                  Row(
+                    children: [
+                      ActionChip(
+                        label: const Text('Weekdays (M-F)', style: TextStyle(fontSize: 11)),
+                        onPressed: () => setState(() => _selectedWeekdays = [1, 2, 3, 4, 5]),
+                      ),
+                      const SizedBox(width: 6),
+                      ActionChip(
+                        label: const Text('Weekends (S-S)', style: TextStyle(fontSize: 11)),
+                        onPressed: () => setState(() => _selectedWeekdays = [6, 7]),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 4,
+                    children: [
+                      _buildWeekdayChip(1, 'Mon'),
+                      _buildWeekdayChip(2, 'Tue'),
+                      _buildWeekdayChip(3, 'Wed'),
+                      _buildWeekdayChip(4, 'Thu'),
+                      _buildWeekdayChip(5, 'Fri'),
+                      _buildWeekdayChip(6, 'Sat'),
+                      _buildWeekdayChip(7, 'Sun'),
+                    ],
+                  ),
+                ] else if (_ruleType == WeatherRuleType.nthWeekday) ...[
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<int>(
+                          value: _ordinal,
+                          decoration: const InputDecoration(labelText: 'Occurrence', border: OutlineInputBorder()),
+                          items: const [
+                            DropdownMenuItem(value: 1, child: Text('1st')),
+                            DropdownMenuItem(value: 2, child: Text('2nd')),
+                            DropdownMenuItem(value: 3, child: Text('3rd')),
+                            DropdownMenuItem(value: 4, child: Text('4th')),
+                            DropdownMenuItem(value: -1, child: Text('Last')),
+                          ],
+                          onChanged: (val) => setState(() => _ordinal = val!),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: DropdownButtonFormField<int>(
+                          value: _nthWeekday,
+                          decoration: const InputDecoration(labelText: 'Day', border: OutlineInputBorder()),
+                          items: const [
+                            DropdownMenuItem(value: 1, child: Text('Monday')),
+                            DropdownMenuItem(value: 2, child: Text('Tuesday')),
+                            DropdownMenuItem(value: 3, child: Text('Wednesday')),
+                            DropdownMenuItem(value: 4, child: Text('Thursday')),
+                            DropdownMenuItem(value: 5, child: Text('Friday')),
+                            DropdownMenuItem(value: 6, child: Text('Saturday')),
+                            DropdownMenuItem(value: 7, child: Text('Sunday')),
+                          ],
+                          onChanged: (val) => setState(() => _nthWeekday = val!),
+                        ),
+                      ),
+                    ],
+                  ),
+                ] else if (_ruleType == WeatherRuleType.intervalWeeks) ...[
+                  Row(
+                    children: [
+                      const Text('Interval: Every', style: TextStyle(fontSize: 12)),
+                      const SizedBox(width: 8),
+                      DropdownButton<int>(
+                        value: _intervalWeeks,
+                        items: const [
+                          DropdownMenuItem(value: 1, child: Text('1 week')),
+                          DropdownMenuItem(value: 2, child: Text('2 weeks (Bi-weekly)')),
+                          DropdownMenuItem(value: 3, child: Text('3 weeks')),
+                          DropdownMenuItem(value: 4, child: Text('4 weeks')),
+                        ],
+                        onChanged: (val) => setState(() => _intervalWeeks = val!),
+                      ),
+                    ],
+                  ),
+                ],
+
+                const SizedBox(height: 14),
+
+                // Live Forecast Preview Box
+                if (_ruleType != WeatherRuleType.none) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: colorScheme.surfaceContainerHighest.withOpacity(0.4),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: colorScheme.outline.withOpacity(0.15)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.auto_awesome_rounded, size: 13, color: colorScheme.primary),
+                            const SizedBox(width: 4),
+                            Text(
+                              'Next 5 Forecast Occurrences:',
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: colorScheme.primary),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        if (nextOccurrences.isEmpty)
+                          const Text('No upcoming dates found matching rule.', style: TextStyle(fontSize: 11, color: Colors.grey))
+                        else
+                          Wrap(
+                            spacing: 4,
+                            runSpacing: 4,
+                            children: nextOccurrences.map((d) {
+                              return Chip(
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                label: Text(DateFormat('EEE, MMM d').format(d), style: const TextStyle(fontSize: 10)),
+                              );
+                            }).toList(),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
             ),
-            const SizedBox(height: 16),
-            DropdownButtonFormField<String>(
-              value: _selectedIcon,
-              decoration: const InputDecoration(
-                labelText: 'Icon',
-                border: OutlineInputBorder(),
-              ),
-              items: _iconOptions.map((iconStr) {
-                return DropdownMenuItem(value: iconStr, child: Text(iconStr));
-              }).toList(),
-              onChanged: (val) => setState(() => _selectedIcon = val!),
-            ),
-          ],
+          ),
         ),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
-        ElevatedButton(onPressed: _submit, child: const Text('Save')),
+        ElevatedButton.icon(
+          icon: const Icon(Icons.check, size: 16),
+          label: const Text('Save Smart Tag'),
+          onPressed: _submit,
+        ),
       ],
     );
+  }
+
+  Widget _buildWeekdayChip(int day, String label) {
+    final isSelected = _selectedWeekdays.contains(day);
+    return FilterChip(
+      visualDensity: VisualDensity.compact,
+      label: Text(label, style: const TextStyle(fontSize: 11)),
+      selected: isSelected,
+      onSelected: (selected) {
+        setState(() {
+          if (selected) {
+            _selectedWeekdays.add(day);
+            _selectedWeekdays.sort();
+          } else {
+            if (_selectedWeekdays.length > 1) {
+              _selectedWeekdays.remove(day);
+            }
+          }
+        });
+      },
+    );
+  }
+
+  IconData _getIconForOption(String opt) {
+    switch (opt) {
+      case 'sunny':
+        return Icons.wb_sunny_rounded;
+      case 'cloudy':
+        return Icons.wb_cloudy_rounded;
+      case 'rain':
+        return Icons.water_drop_rounded;
+      case 'snow':
+        return Icons.ac_unit_rounded;
+      case 'wind':
+        return Icons.air_rounded;
+      case 'star':
+        return Icons.star_rounded;
+      case 'attach_money':
+        return Icons.attach_money_rounded;
+      case 'home':
+        return Icons.home_rounded;
+      case 'work':
+        return Icons.work_rounded;
+      case 'beach_access':
+        return Icons.beach_access_rounded;
+      case 'fitness_center':
+        return Icons.fitness_center_rounded;
+      case 'school':
+        return Icons.school_rounded;
+      case 'local_mall':
+        return Icons.local_mall_rounded;
+      default:
+        return Icons.label_rounded;
+    }
   }
 }

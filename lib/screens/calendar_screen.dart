@@ -304,6 +304,8 @@ class _CalendarScreenState extends State<CalendarScreen> {
                 final dateKey = DateFormat('yyyy-MM-dd').format(cellDate);
                 final isCharted = _chartedDates.contains(dateKey);
                 final blockCount = _blockCounts[dateKey] ?? 0;
+                final matchingSmartTags = _allWeatherTags.where((t) => t.matches(cellDate)).toList();
+                final hasSmartForecast = matchingSmartTags.isNotEmpty;
 
                 return _buildDayCell(
                   cellDate: cellDate,
@@ -311,6 +313,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
                   isToday: isToday,
                   isSelected: isSelected,
                   isCharted: isCharted,
+                  hasSmartForecast: hasSmartForecast,
                   blockCount: blockCount,
                   colorScheme: colorScheme,
                 );
@@ -325,6 +328,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
     required bool isToday,
     required bool isSelected,
     required bool isCharted,
+    required bool hasSmartForecast,
     required int blockCount,
     required ColorScheme colorScheme,
   }) {
@@ -373,6 +377,16 @@ class _CalendarScreenState extends State<CalendarScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
+                if (hasSmartForecast)
+                  Container(
+                    width: 5,
+                    height: 5,
+                    margin: const EdgeInsets.symmetric(horizontal: 1),
+                    decoration: BoxDecoration(
+                      color: isSelected ? colorScheme.onPrimary : Colors.amber.shade600,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
                 if (isCharted)
                   Container(
                     width: 5,
@@ -415,6 +429,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
     }
     final loggedHours = totalLoggedMinutes ~/ 60;
     final loggedRemMinutes = totalLoggedMinutes % 60;
+    final forecastedTags = _allWeatherTags.where((t) => t.matches(_selectedDate)).toList();
 
     return Container(
       width: double.infinity,
@@ -510,10 +525,42 @@ class _CalendarScreenState extends State<CalendarScreen> {
                   ],
                 ),
                 const Divider(height: 24),
+                if (forecastedTags.isNotEmpty) ...[
+                  Row(
+                    children: [
+                      Icon(Icons.bolt_rounded, size: 14, color: Colors.amber.shade700),
+                      const SizedBox(width: 4),
+                      Text(
+                        'Smart Atmospheric Forecast',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: forecastedTags.map((tag) {
+                      return Chip(
+                        avatar: Icon(Icons.bolt_rounded, size: 14, color: Colors.amber.shade800),
+                        label: Text(tag.name, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
+                        backgroundColor: Colors.amber.withOpacity(0.15),
+                        side: BorderSide(color: Colors.amber.withOpacity(0.4)),
+                        visualDensity: VisualDensity.compact,
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 12),
+                ],
 
                 if (isCharted && _selectedDayWeather!.activeTagIds.isNotEmpty) ...[
                   Text(
-                    'Daily Weather',
+                    'Charted Daily Weather',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.bold,

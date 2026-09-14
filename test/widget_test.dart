@@ -5,6 +5,7 @@ import 'package:crows_nest/models/block.dart';
 import 'package:crows_nest/models/task.dart';
 import 'package:crows_nest/models/journal_note.dart';
 import 'package:crows_nest/models/weather_tag.dart';
+import 'package:crows_nest/models/weather_tag_rule.dart';
 import 'package:crows_nest/providers/theme_provider.dart';
 
 void main() {
@@ -218,5 +219,80 @@ void main() {
     expect((data['blocks'] as List).length, 1);
     expect((data['tasks'] as List).length, 1);
     expect((data['journal_notes'] as List).length, 1);
+  });
+
+  test('WeatherTagRule complex scheduling conditions evaluation test', () {
+    // 1. Last week of month rule (e.g. Salary review)
+    const salaryRule = WeatherTagRule(
+      type: WeatherRuleType.monthPeriod,
+      periodType: MonthPeriodType.lastWeek,
+    );
+    // August has 31 days -> last week is Aug 25 to 31
+    expect(salaryRule.matches(DateTime(2026, 8, 25)), isTrue);
+    expect(salaryRule.matches(DateTime(2026, 8, 31)), isTrue);
+    expect(salaryRule.matches(DateTime(2026, 8, 24)), isFalse);
+    expect(salaryRule.matches(DateTime(2026, 8, 10)), isFalse);
+    // February 2026 has 28 days -> last week is Feb 22 to 28
+    expect(salaryRule.matches(DateTime(2026, 2, 22)), isTrue);
+    expect(salaryRule.matches(DateTime(2026, 2, 28)), isTrue);
+    expect(salaryRule.matches(DateTime(2026, 2, 21)), isFalse);
+
+    // 2. First week of month rule (e.g. Rent received)
+    const rentRule = WeatherTagRule(
+      type: WeatherRuleType.monthPeriod,
+      periodType: MonthPeriodType.firstWeek,
+    );
+    expect(rentRule.matches(DateTime(2026, 9, 1)), isTrue);
+    expect(rentRule.matches(DateTime(2026, 9, 7)), isTrue);
+    expect(rentRule.matches(DateTime(2026, 9, 8)), isFalse);
+    expect(rentRule.matches(DateTime(2026, 9, 20)), isFalse);
+
+    // 3. Specific days of month + Last Day
+    const specificDaysRule = WeatherTagRule(
+      type: WeatherRuleType.monthDays,
+      specificDays: [1, 15],
+      isLastDayOfMonth: true,
+    );
+    expect(specificDaysRule.matches(DateTime(2026, 8, 1)), isTrue);
+    expect(specificDaysRule.matches(DateTime(2026, 8, 15)), isTrue);
+    expect(specificDaysRule.matches(DateTime(2026, 8, 31)), isTrue);
+    expect(specificDaysRule.matches(DateTime(2026, 8, 14)), isFalse);
+
+    // 4. Weekdays vs Weekends
+    const weekdaysRule = WeatherTagRule(
+      type: WeatherRuleType.weekdays,
+      weekdays: [1, 2, 3, 4, 5],
+    );
+    // 2026-08-28 is Friday (weekday 5)
+    expect(weekdaysRule.matches(DateTime(2026, 8, 28)), isTrue);
+    // 2026-08-29 is Saturday (weekday 6)
+    expect(weekdaysRule.matches(DateTime(2026, 8, 29)), isFalse);
+
+    // 5. N-th Weekday of Month (e.g. 1st Monday of Month)
+    const firstMondayRule = WeatherTagRule(
+      type: WeatherRuleType.nthWeekday,
+      ordinal: 1,
+      nthWeekday: 1, // Monday
+    );
+    // In August 2026: Aug 1 is Saturday, Aug 2 is Sunday, Aug 3 is 1st Monday
+    expect(firstMondayRule.matches(DateTime(2026, 8, 3)), isTrue);
+    expect(firstMondayRule.matches(DateTime(2026, 8, 10)), isFalse); // 2nd Monday
+
+    // 6. JSON serialization and WeatherTag integration
+    final tag = WeatherTag(
+      id: 5,
+      name: 'Salary Watch',
+      icon: 'attach_money',
+      recurrenceRule: salaryRule.toJson(),
+    );
+    expect(tag.rule.type, WeatherRuleType.monthPeriod);
+    expect(tag.rule.periodType, MonthPeriodType.lastWeek);
+    expect(tag.matches(DateTime(2026, 8, 29)), isTrue);
+    expect(tag.matches(DateTime(2026, 8, 10)), isFalse);
+
+    // 7. Live occurrences generator test
+    final nextDates = salaryRule.getNextOccurrences(from: DateTime(2026, 8, 1), count: 3);
+    expect(nextDates.length, 3);
+    expect(nextDates[0], DateTime(2026, 8, 25));
   });
 }

@@ -177,18 +177,18 @@ class SailorsAlmanacScreen extends StatelessWidget {
           ),
           const SizedBox(height: 12),
 
-          // Guide Card 4: Blueprints & Dynamic Scheduling
+          // Guide Card 4: Blueprints & Smart Weather Rules
           _buildGuideCard(
             context: context,
             icon: Icons.view_agenda_rounded,
             accentColor: Colors.purple,
-            tag: "Automation",
-            title: "Blueprints (Routine Templates)",
+            tag: "Automation & Forecasts",
+            title: "Blueprints & Smart Weather Rules",
             description:
-                "Create master templates for Deep Work, Workouts, or Admin hours. Link them to specific weather tags (e.g. only apply on 'Remote Work' days) so your schedule builds itself each morning.",
-            actionButtonLabel: "Manage Blueprints",
-            actionButtonIcon: Icons.auto_awesome_rounded,
-            onAction: () => context.go('/blocks'),
+                "Program intelligent recurring routines with zero manual planning:\n• Smart Weather Tags ⚡: Program rules like 'Last week of month' (Salary checks), 'First week of month' (Rent due), or '1st Monday' (Team sync).\n• Blueprints: Link routines to tags so your schedule auto-forecasts and charts itself with 1 tap!",
+            actionButtonLabel: "Manage Weather Tags & Rules",
+            actionButtonIcon: Icons.bolt_rounded,
+            onAction: () => context.go('/settings'),
           ),
           const SizedBox(height: 12),
 
