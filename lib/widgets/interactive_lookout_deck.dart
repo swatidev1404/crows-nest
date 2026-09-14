@@ -98,7 +98,7 @@ class _InteractiveLookoutDeckState extends State<InteractiveLookoutDeck>
     final colorScheme = Theme.of(context).colorScheme;
 
     return Container(
-      height: 195,
+      height: 320,
       width: double.infinity,
       margin: const EdgeInsets.fromLTRB(12, 6, 12, 6),
       decoration: BoxDecoration(
