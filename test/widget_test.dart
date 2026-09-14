@@ -247,15 +247,16 @@ void main() {
     expect(rentRule.matches(DateTime(2026, 9, 8)), isFalse);
     expect(rentRule.matches(DateTime(2026, 9, 20)), isFalse);
 
-    // 3. Specific days of month + Last Day
+    // 3. Specific days of month + Last Day + Negative offsets
     const specificDaysRule = WeatherTagRule(
       type: WeatherRuleType.monthDays,
-      specificDays: [1, 15],
+      specificDays: [1, 15, -2],
       isLastDayOfMonth: true,
     );
     expect(specificDaysRule.matches(DateTime(2026, 8, 1)), isTrue);
     expect(specificDaysRule.matches(DateTime(2026, 8, 15)), isTrue);
-    expect(specificDaysRule.matches(DateTime(2026, 8, 31)), isTrue);
+    expect(specificDaysRule.matches(DateTime(2026, 8, 31)), isTrue); // isLastDayOfMonth
+    expect(specificDaysRule.matches(DateTime(2026, 8, 30)), isTrue); // -2 (2nd to last)
     expect(specificDaysRule.matches(DateTime(2026, 8, 14)), isFalse);
 
     // 4. Weekdays vs Weekends
@@ -283,10 +284,10 @@ void main() {
       id: 5,
       name: 'Salary Watch',
       icon: 'attach_money',
-      recurrenceRule: salaryRule.toJson(),
+      recurrenceRule: '[\n' + salaryRule.toJson() + '\n]',
     );
-    expect(tag.rule.type, WeatherRuleType.monthPeriod);
-    expect(tag.rule.periodType, MonthPeriodType.lastWeek);
+    expect(tag.rules.first.type, WeatherRuleType.monthPeriod);
+    expect(tag.rules.first.periodType, MonthPeriodType.lastWeek);
     expect(tag.matches(DateTime(2026, 8, 29)), isTrue);
     expect(tag.matches(DateTime(2026, 8, 10)), isFalse);
 

@@ -14,9 +14,24 @@ class WeatherTag {
     required this.recurrenceRule,
   });
 
-  WeatherTagRule get rule => WeatherTagRule.fromJson(recurrenceRule);
+  List<WeatherTagRule> get rules {
+    if (recurrenceRule.isEmpty) return [];
+    try {
+      final decoded = jsonDecode(recurrenceRule);
+      if (decoded is List) {
+        return decoded.map((e) => WeatherTagRule.fromMap(e as Map<String, dynamic>)).toList();
+      } else if (decoded is Map<String, dynamic>) {
+        return [WeatherTagRule.fromMap(decoded)];
+      }
+    } catch (_) {}
+    return [];
+  }
 
-  bool matches(DateTime date) => rule.matches(date);
+  bool matches(DateTime date) {
+    final rs = rules;
+    if (rs.isEmpty) return false;
+    return rs.any((r) => r.matches(date));
+  }
 
   Map<String, dynamic> toMap() {
     return {

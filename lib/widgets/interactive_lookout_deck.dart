@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:crows_nest/services/sound_service.dart';
 import 'package:crows_nest/providers/theme_provider.dart';
+import 'package:crows_nest/providers/calendar_provider.dart';
 
 class InteractiveLookoutDeck extends StatefulWidget {
   final VoidCallback onToggleCollapse;
@@ -94,11 +95,21 @@ class _InteractiveLookoutDeckState extends State<InteractiveLookoutDeck>
   Widget build(BuildContext context) {
     final soundService = Provider.of<SoundService>(context);
     final themeProvider = Provider.of<ThemeProvider>(context);
+    final calendarProvider = Provider.of<CalendarProvider>(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final colorScheme = Theme.of(context).colorScheme;
+    const isKidsFlavor = String.fromEnvironment('FLAVOR') == 'kids';
+    
+    final now = DateTime.now();
+    final activeBlocks = calendarProvider.currentDayBlocks
+        .where((b) => b.startTime.isBefore(now) && b.endTime.isAfter(now))
+        .toList();
+    final activeTasks = calendarProvider.currentDayTasks
+        .where((t) => !t.executed && activeBlocks.any((b) => b.id == t.blockId))
+        .toList();
 
     return Container(
-      height: 320,
+      height: MediaQuery.of(context).size.height * 0.45,
       width: double.infinity,
       margin: const EdgeInsets.fromLTRB(12, 6, 12, 6),
       decoration: BoxDecoration(
@@ -259,6 +270,43 @@ class _InteractiveLookoutDeckState extends State<InteractiveLookoutDeck>
                   ),
                 ),
               ),
+
+            // 5b. Kids Version Active Task Bubbles
+            if (isKidsFlavor && !_showQuote && activeTasks.isNotEmpty)
+              ...activeTasks.asMap().entries.map((entry) {
+                final index = entry.key;
+                final task = entry.value;
+                return Positioned(
+                  left: 75,
+                  bottom: 85.0 + (index * 35), // Stack them upwards
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFFBEB).withOpacity(0.95), // Light yellow tint for tasks
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFFFD700).withOpacity(0.5)),
+                      boxShadow: const [
+                        BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(0, 2)),
+                      ],
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.star_rounded, size: 12, color: Color(0xFFFFB300)),
+                        const SizedBox(width: 4),
+                        Text(
+                          task.title,
+                          style: const TextStyle(
+                            color: Color(0xFF0F172A),
+                            fontWeight: FontWeight.bold,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }),
 
             // 6. Interactive Ship's Brass Bell (Center-Right)
             Positioned(

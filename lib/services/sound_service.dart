@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:crows_nest/services/database_service.dart';
@@ -41,12 +42,22 @@ class SoundService extends ChangeNotifier {
     await setSoundEnabled(!_soundEnabled);
   }
 
-  /// Plays crow caw sound effect
-  Future<void> playCrowCaw() async {
+  /// Plays crow caw sound effect (naturalized with pitch shift and waves)
+  Future<void> playCrowCaw({bool withWaves = true}) async {
     if (!_soundEnabled) return;
     try {
       await _crowPlayer.stop();
-      await _crowPlayer.play(AssetSource('audio/crow_caw.wav'), volume: 0.85);
+      
+      // Randomize playback rate for a more natural, organic crow sound
+      final rate = 0.85 + (math.Random().nextDouble() * 0.3); // between 0.85 and 1.15
+      await _crowPlayer.setPlaybackRate(rate);
+      
+      // Lower volume slightly so it's less jarring
+      await _crowPlayer.play(AssetSource('audio/crow_caw.wav'), volume: 0.7);
+      
+      if (withWaves) {
+        await playOceanWaves();
+      }
     } catch (e) {
       debugPrint('Error playing crow caw: $e');
     }

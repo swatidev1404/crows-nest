@@ -9,6 +9,8 @@ enum WeatherRuleType {
   nthWeekday,
   intervalWeeks,
   quarterly,
+  specificDates,
+  dateRange,
 }
 
 enum MonthPeriodType {
@@ -47,6 +49,13 @@ class WeatherTagRule {
   // Months filter (1 = Jan ... 12 = Dec, empty = all months)
   final List<int> allowedMonths;
 
+  // Specific Dates parameters
+  final List<DateTime> exactDates;
+  
+  // Date Range parameters
+  final DateTime? dateRangeStart;
+  final DateTime? dateRangeEnd;
+
   const WeatherTagRule({
     this.type = WeatherRuleType.none,
     this.periodType,
@@ -61,6 +70,9 @@ class WeatherTagRule {
     this.intervalWeeks,
     this.anchorDate,
     this.allowedMonths = const [],
+    this.exactDates = const [],
+    this.dateRangeStart,
+    this.dateRangeEnd,
   });
 
   /// Evaluates whether a given date matches this weather rule
@@ -81,6 +93,17 @@ class WeatherTagRule {
     switch (type) {
       case WeatherRuleType.none:
         return false;
+
+      case WeatherRuleType.specificDates:
+        return exactDates.any((d) => d.year == year && d.month == month && d.day == day);
+
+      case WeatherRuleType.dateRange:
+        if (dateRangeStart == null || dateRangeEnd == null) return false;
+        final start = DateTime(dateRangeStart!.year, dateRangeStart!.month, dateRangeStart!.day);
+        final end = DateTime(dateRangeEnd!.year, dateRangeEnd!.month, dateRangeEnd!.day);
+        final dateOnly = DateTime(year, month, day);
+        return (dateOnly.isAfter(start) || dateOnly.isAtSameMomentAs(start)) && 
+               (dateOnly.isBefore(end) || dateOnly.isAtSameMomentAs(end));
 
       case WeatherRuleType.monthPeriod:
         final pType = periodType ?? MonthPeriodType.firstWeek;
@@ -107,8 +130,9 @@ class WeatherTagRule {
         if (isLastDayOfMonth && day == totalDaysInMonth) {
           return true;
         }
-        if (specificDays.contains(day)) {
-          return true;
+        for (final d in specificDays) {
+          if (d > 0 && d == day) return true;
+          if (d < 0 && day == (totalDaysInMonth + d + 1)) return true;
         }
         return false;
 
@@ -177,6 +201,15 @@ class WeatherTagRule {
       case WeatherRuleType.none:
         return 'Manual selection only';
 
+      case WeatherRuleType.specificDates:
+        if (exactDates.isEmpty) return 'No dates selected';
+        if (exactDates.length == 1) return DateFormat('MMM d, yyyy').format(exactDates.first);
+        return '${exactDates.length} specific dates';
+
+      case WeatherRuleType.dateRange:
+        if (dateRangeStart == null || dateRangeEnd == null) return 'Invalid date range';
+        return '${DateFormat('MMM d').format(dateRangeStart!)} to ${DateFormat('MMM d').format(dateRangeEnd!)}';
+
       case WeatherRuleType.monthPeriod:
         switch (periodType ?? MonthPeriodType.firstWeek) {
           case MonthPeriodType.firstWeek:
@@ -196,9 +229,9 @@ class WeatherTagRule {
       case WeatherRuleType.monthDays:
         final parts = <String>[];
         if (specificDays.isNotEmpty) {
-          parts.add('Days: ${specificDays.join(", ")}');
+          parts.add('Days: ${specificDays.map((d) => d < 0 ? (d == -1 ? "Last" : "${d.abs()}nd to Last") : d.toString()).join(", ")}');
         }
-        if (isLastDayOfMonth) {
+        if (isLastDayOfMonth && !specificDays.contains(-1)) {
           parts.add('Last day of month');
         }
         return parts.isEmpty ? 'Specific days' : parts.join(' & ');
@@ -252,6 +285,9 @@ class WeatherTagRule {
       if (intervalWeeks != null) 'intervalWeeks': intervalWeeks,
       if (anchorDate != null) 'anchorDate': anchorDate!.toIso8601String(),
       'allowedMonths': allowedMonths,
+      'exactDates': exactDates.map((e) => e.toIso8601String()).toList(),
+      if (dateRangeStart != null) 'dateRangeStart': dateRangeStart!.toIso8601String(),
+      if (dateRangeEnd != null) 'dateRangeEnd': dateRangeEnd!.toIso8601String(),
     };
   }
 
@@ -286,6 +322,47 @@ class WeatherTagRule {
       intervalWeeks: map['intervalWeeks'] as int?,
       anchorDate: map['anchorDate'] != null ? DateTime.tryParse(map['anchorDate']) : null,
       allowedMonths: (map['allowedMonths'] as List<dynamic>?)?.map((e) => e as int).toList() ?? const [],
+      exactDates: (map['exactDates'] as List<dynamic>?)?.map((e) => DateTime.parse(e)).toList() ?? const [],
+      dateRangeStart: map['dateRangeStart'] != null ? DateTime.tryParse(map['dateRangeStart']) : null,
+      dateRangeEnd: map['dateRangeEnd'] != null ? DateTime.tryParse(map['dateRangeEnd']) : null,
+    );
+  }
+
+  WeatherTagRule copyWith({
+    WeatherRuleType? type,
+    MonthPeriodType? periodType,
+    int? periodParamN,
+    int? periodStartDay,
+    int? periodEndDay,
+    List<int>? specificDays,
+    bool? isLastDayOfMonth,
+    List<int>? weekdays,
+    int? ordinal,
+    int? nthWeekday,
+    int? intervalWeeks,
+    DateTime? anchorDate,
+    List<int>? allowedMonths,
+    List<DateTime>? exactDates,
+    DateTime? dateRangeStart,
+    DateTime? dateRangeEnd,
+  }) {
+    return WeatherTagRule(
+      type: type ?? this.type,
+      periodType: periodType ?? this.periodType,
+      periodParamN: periodParamN ?? this.periodParamN,
+      periodStartDay: periodStartDay ?? this.periodStartDay,
+      periodEndDay: periodEndDay ?? this.periodEndDay,
+      specificDays: specificDays ?? this.specificDays,
+      isLastDayOfMonth: isLastDayOfMonth ?? this.isLastDayOfMonth,
+      weekdays: weekdays ?? this.weekdays,
+      ordinal: ordinal ?? this.ordinal,
+      nthWeekday: nthWeekday ?? this.nthWeekday,
+      intervalWeeks: intervalWeeks ?? this.intervalWeeks,
+      anchorDate: anchorDate ?? this.anchorDate,
+      allowedMonths: allowedMonths ?? this.allowedMonths,
+      exactDates: exactDates ?? this.exactDates,
+      dateRangeStart: dateRangeStart ?? this.dateRangeStart,
+      dateRangeEnd: dateRangeEnd ?? this.dateRangeEnd,
     );
   }
 
