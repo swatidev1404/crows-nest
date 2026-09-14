@@ -109,7 +109,7 @@ class _InteractiveLookoutDeckState extends State<InteractiveLookoutDeck>
         .toList();
 
     return Container(
-      height: MediaQuery.of(context).size.height * 0.45,
+      height: MediaQuery.of(context).size.height * 1.125, // 2.5 times the original 45%
       width: double.infinity,
       margin: const EdgeInsets.fromLTRB(12, 6, 12, 6),
       decoration: BoxDecoration(
@@ -129,7 +129,7 @@ class _InteractiveLookoutDeckState extends State<InteractiveLookoutDeck>
           children: [
             // 1. Background Placeholder / Nautical Sky
             Image.asset(
-              'assets/images/crows_nest_placeholder.png',
+              'assets/images/crows_nest_placeholder_tall.jpg',
               fit: BoxFit.cover,
               errorBuilder: (_, __, ___) => Container(
                 decoration: BoxDecoration(
