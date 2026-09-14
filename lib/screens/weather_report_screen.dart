@@ -53,42 +53,6 @@ class _WeatherReportScreenState extends State<WeatherReportScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Center(
-                  child: Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [
-                          colorScheme.primaryContainer,
-                          colorScheme.primary.withOpacity(0.2),
-                        ],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(Icons.sailing_rounded, size: 40, color: colorScheme.primary),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'Morning Briefing',
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 0.3,
-                      ),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Calibrate conditions for ${provider.currentDate.month}/${provider.currentDate.day}/${provider.currentDate.year}',
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 20),
                 if (_allTags.isEmpty)
                   Container(
                     padding: const EdgeInsets.all(16),
@@ -189,14 +153,6 @@ class _WeatherReportScreenState extends State<WeatherReportScreen> {
                     }
                   },
                 ),
-                if (widget.isDialog)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8.0),
-                    child: TextButton(
-                      onPressed: () => Navigator.pop(context),
-                      child: const Text('Close'),
-                    ),
-                  ),
               ],
             ),
           );
@@ -210,7 +166,7 @@ class _WeatherReportScreenState extends State<WeatherReportScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Morning Briefing'),
+        title: const Text('⛵ Chart The Course'),
         centerTitle: true,
       ),
       body: SafeArea(child: content),
