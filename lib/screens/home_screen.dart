@@ -25,6 +25,8 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   late ScrollController _scrollController;
+  final GlobalKey _calendarKey = GlobalKey();
+  static const bool _isKidsVersion = String.fromEnvironment('FLAVOR') == 'kids';
   Timer? _timer;
   bool _isBannerExpanded = true;
   bool _isBottomTrayExpanded = true;
@@ -43,7 +45,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
     // Scroll to current time after first frame (header height is only known then)
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _scrollToCurrentTime(animated: false);
+      if (mounted && !_isKidsVersion) {
+        _scrollToCurrentTime(animated: false);
+      }
     });
   }
 
@@ -55,6 +59,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _scrollToCurrentTime({bool animated = true}) {
+    if (!mounted || !_scrollController.hasClients) return;
     final now = DateTime.now();
     final timelineOffset = (now.hour * hourHeight) + (now.minute / 60.0 * hourHeight);
     // Approximate header height: banner (55% screen) + margin + weather section
@@ -75,6 +80,17 @@ class _HomeScreenState extends State<HomeScreen> {
         _scrollController.jumpTo(target);
       }
     }
+  }
+
+  void _showCalendar() {
+    final calendarContext = _calendarKey.currentContext;
+    if (calendarContext == null) return;
+    Scrollable.ensureVisible(
+      calendarContext,
+      duration: const Duration(milliseconds: 450),
+      curve: Curves.easeInOutCubic,
+      alignment: 0,
+    );
   }
 
   void _showAddEntryDialog(BuildContext context, CalendarProvider provider) {
@@ -147,6 +163,7 @@ class _HomeScreenState extends State<HomeScreen> {
               // 24h Timeline (full fixed height — page scroll handles navigation)
               SliverToBoxAdapter(
                 child: SizedBox(
+                  key: _calendarKey,
                   height: 24 * hourHeight,
                   child: Stack(
                     children: [
@@ -527,8 +544,21 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       );
     }
-    return InteractiveLookoutDeck(
-      onToggleCollapse: () => setState(() => _isBannerExpanded = false),
+    return Column(
+      children: [
+        InteractiveLookoutDeck(
+          onToggleCollapse: () => setState(() => _isBannerExpanded = false),
+        ),
+        if (_isKidsVersion)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+            child: OutlinedButton.icon(
+              onPressed: _showCalendar,
+              icon: const Icon(Icons.arrow_downward_rounded),
+              label: const Text('View calendar'),
+            ),
+          ),
+      ],
     );
   }
 
