@@ -1,4 +1,5 @@
 import 'package:sqflite/sqflite.dart';
+import 'package:crows_nest/services/backup_data.dart';
 import 'package:path/path.dart';
 import 'package:crows_nest/models/block.dart';
 import 'package:crows_nest/models/task.dart';
@@ -12,6 +13,14 @@ class DatabaseService {
   static final DatabaseService _instance = DatabaseService._internal();
   factory DatabaseService() => _instance;
   DatabaseService._internal();
+
+  /// Opens an isolated database for regression tests.
+  static Future<DatabaseService> openForTesting(String path) async {
+    final service = DatabaseService._internal();
+    service._db = await openDatabase(path, version: 5,
+        onCreate: service._createDB, onUpgrade: service._upgradeDB);
+    return service;
+  }
 
   Database? _db;
 
@@ -38,6 +47,7 @@ class DatabaseService {
       await db.execute('DROP TABLE IF EXISTS blocks');
       await db.execute('DROP TABLE IF EXISTS execution_sessions');
       await _createDB(db, newVersion);
+      return; // The fresh schema already includes every later migration.
     }
     if (oldVersion < 3) {
       await db.execute('ALTER TABLE blocks ADD COLUMN recurrence TEXT');
@@ -459,67 +469,80 @@ class DatabaseService {
     };
   }
 
-  // Complete JSON Data Import
-  Future<Map<String, int>> importAllDataFromJson(Map<String, dynamic> jsonMap, {bool replaceExisting = true}) async {
+  // Validate before opening the database, then restore atomically.
+  Future<Map<String, int>> importAllDataFromJson(Map<String, dynamic> jsonMap,
+      {bool replaceExisting = true}) async {
+    final data = BackupData.parse(jsonMap);
     final db = await database;
-    await db.execute('CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
-    
-    final Map<String, dynamic> data = jsonMap['data'] is Map<String, dynamic>
-        ? jsonMap['data'] as Map<String, dynamic>
-        : jsonMap;
-
-    final summary = <String, int>{
-      'blocks': 0,
-      'tasks': 0,
-      'execution_sessions': 0,
-      'weather_tags': 0,
-      'day_weather': 0,
-      'block_blueprints': 0,
-      'task_blueprints': 0,
-      'journal_notes': 0,
-      'app_settings': 0,
-    };
-
-    await db.transaction((txn) async {
-      if (replaceExisting) {
-        await txn.delete('blocks');
-        await txn.delete('tasks');
-        await txn.delete('execution_sessions');
-        await txn.delete('weather_tags');
-        await txn.delete('day_weather');
-        await txn.delete('block_blueprints');
-        await txn.delete('task_blueprints');
-        await txn.delete('journal_notes');
-      }
-
-      Future<int> insertRows(String table, dynamic rows) async {
-        if (rows is! List) return 0;
-        int count = 0;
-        for (var row in rows) {
-          if (row is Map) {
-            final Map<String, dynamic> cleanMap = Map<String, dynamic>.from(row);
-            await txn.insert(
-              table,
-              cleanMap,
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
-            count++;
+    return db.transaction((txn) async {
+      await txn.execute('CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+      for (final table in BackupData.tables) {
+        final columns = await txn.rawQuery('PRAGMA table_info($table)');
+        final columnNames = columns.map((c) => c['name']).toSet();
+        for (final row in data[table]!) {
+          if (row.keys.any((key) => !columnNames.contains(key))) {
+            throw FormatException('Unknown field in $table.');
+          }
+          for (final column in columns) {
+            final value = row[column['name']];
+            if (value == null) {
+              if (column['notnull'] == 1 && column['dflt_value'] == null) {
+                throw FormatException('Missing ${column['name']} in $table.');
+              }
+            } else if ((column['type'] == 'INTEGER' && value is! int) ||
+                (column['type'] == 'TEXT' && value is! String)) {
+              throw FormatException('Invalid ${column['name']} in $table.');
+            }
           }
         }
-        return count;
       }
-
-      summary['blocks'] = await insertRows('blocks', data['blocks']);
-      summary['tasks'] = await insertRows('tasks', data['tasks']);
-      summary['execution_sessions'] = await insertRows('execution_sessions', data['execution_sessions']);
-      summary['weather_tags'] = await insertRows('weather_tags', data['weather_tags']);
-      summary['day_weather'] = await insertRows('day_weather', data['day_weather']);
-      summary['block_blueprints'] = await insertRows('block_blueprints', data['block_blueprints']);
-      summary['task_blueprints'] = await insertRows('task_blueprints', data['task_blueprints']);
-      summary['journal_notes'] = await insertRows('journal_notes', data['journal_notes']);
-      summary['app_settings'] = await insertRows('app_settings', data['app_settings']);
+      // Reject broken links even on databases with foreign keys disabled.
+      for (final link in [
+        ['tasks', 'blockId', 'blocks'],
+        ['execution_sessions', 'blockId', 'blocks'],
+        ['task_blueprints', 'blockBlueprintId', 'block_blueprints'],
+      ]) {
+        final parentIds = data[link[2]]!.map((row) => row['id']).toSet();
+        for (final row in data[link[0]]!) {
+          final id = row[link[1]];
+          if (id != null && !parentIds.contains(id)) {
+            throw FormatException('Missing ${link[2]} record for ${link[0]}.');
+          }
+        }
+      }
+      if (replaceExisting) {
+        for (final table in [
+          'tasks', 'execution_sessions', 'task_blueprints', 'blocks',
+          'block_blueprints', 'day_weather', 'weather_tags', 'journal_notes',
+          'app_settings',
+        ]) {
+          await txn.delete(table);
+        }
+      }
+      final summary = <String, int>{};
+      for (final table in BackupData.tables) {
+        var count = 0;
+        final key = table == 'app_settings' ? 'key' : 'id';
+        for (final row in data[table]!) {
+          if (!replaceExisting) {
+            final existing = await txn.query(table,
+                where: '$key = ?', whereArgs: [row[key]]);
+            if (existing.isNotEmpty) {
+              // Reimporting the same backup is harmless. Conflicting IDs cannot
+              // safely be skipped: child rows might attach to the wrong parent.
+              if (existing.single.keys.every((field) => existing.single[field] == row[field])) {
+                continue;
+              }
+              throw FormatException('Merge conflict in $table (${row[key]}). '
+                  'No data was changed. Use Replace only to restore the complete backup.');
+            }
+          }
+          await txn.insert(table, row, conflictAlgorithm: ConflictAlgorithm.abort);
+          count++;
+        }
+        summary[table] = count;
+      }
+      return summary;
     });
-
-    return summary;
   }
 }

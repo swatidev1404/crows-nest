@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:crows_nest/services/backup_data.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -55,10 +56,13 @@ class _ExportImportDialogState extends State<ExportImportDialog> with SingleTick
       try {
         final decoded = jsonDecode(text.trim());
         if (decoded is Map<String, dynamic>) {
+          BackupData.parse(decoded);
           _parsedImportData = decoded;
         } else {
           _importErrorMessage = "Invalid format: Root JSON must be an object.";
         }
+      } on FormatException catch (e) {
+        _importErrorMessage = e.message;
       } catch (e) {
         _importErrorMessage = "Invalid JSON syntax. Please check the pasted text.";
       }
