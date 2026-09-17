@@ -324,8 +324,10 @@ class _InteractiveLookoutDeckState extends State<InteractiveLookoutDeck>
                           children: [
                             Text('⚓', style: TextStyle(fontSize: 11)),
                             SizedBox(width: 5),
-                            Text('Smooth sailing — no pending tasks!',
-                              style: TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w600, fontSize: 11)),
+                            Flexible(
+                              child: Text('Smooth sailing — no pending tasks!',
+                                style: TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w600, fontSize: 11)),
+                            ),
                           ],
                         ),
                       )

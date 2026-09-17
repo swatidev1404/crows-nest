@@ -30,6 +30,7 @@ ID, and the Dart define selects any version-specific Dart behavior.
 Run `flutter pub get`, then `flutter test`. Nine database regression tests are in
 `test/database_service_test.dart`.
 
-At branch creation, local test execution was blocked by Windows denying Flutter
-child-process creation (`Access is denied` when running `ver`). The tests are
-included but have not been verified as passing. No release APK was built.
+On September 17, 2026, after execution access was corrected, all 17 tests passed
+with `flutter test --dart-define=FLAVOR=kids`. This includes the nine database
+regressions and two phone-size widget tests for swiping from the expanded banner,
+using View calendar, and returning to the still-expanded banner.
