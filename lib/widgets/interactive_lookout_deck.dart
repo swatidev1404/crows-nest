@@ -99,17 +99,25 @@ class _InteractiveLookoutDeckState extends State<InteractiveLookoutDeck>
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final colorScheme = Theme.of(context).colorScheme;
     const isKidsFlavor = String.fromEnvironment('FLAVOR') == 'kids';
+    final _ = isKidsFlavor; // suppress unused warning
     
     final now = DateTime.now();
-    final activeBlocks = calendarProvider.currentDayBlocks
+    final activeBlocks = calendarProvider.blocks
         .where((b) => b.startTime.isBefore(now) && b.endTime.isAfter(now))
         .toList();
-    final activeTasks = calendarProvider.currentDayTasks
-        .where((t) => !t.executed && activeBlocks.any((b) => b.id == t.blockId))
+    // Block tasks currently active + any standalone (unscheduled) pending tasks
+    final activeBlockTasks = activeBlocks
+        .expand((b) => b.tasks)
+        .where((t) => !t.executed)
         .toList();
+    final standalonePending = calendarProvider.standaloneTasks
+        .where((t) => !t.executed)
+        .toList();
+    final activeTasks = [...activeBlockTasks, ...standalonePending];
+
 
     return Container(
-      height: MediaQuery.of(context).size.height * 1.125, // 2.5 times the original 45%
+      height: MediaQuery.of(context).size.height * 0.55,
       width: double.infinity,
       margin: const EdgeInsets.fromLTRB(12, 6, 12, 6),
       decoration: BoxDecoration(
@@ -129,7 +137,7 @@ class _InteractiveLookoutDeckState extends State<InteractiveLookoutDeck>
           children: [
             // 1. Background Placeholder / Nautical Sky
             Image.asset(
-              'assets/images/crows_nest_placeholder_tall.jpg',
+              'assets/images/crows_nest_sailor.jpg',
               fit: BoxFit.cover,
               errorBuilder: (_, __, ___) => Container(
                 decoration: BoxDecoration(
@@ -271,42 +279,105 @@ class _InteractiveLookoutDeckState extends State<InteractiveLookoutDeck>
                 ),
               ),
 
-            // 5b. Kids Version Active Task Bubbles
-            if (isKidsFlavor && !_showQuote && activeTasks.isNotEmpty)
-              ...activeTasks.asMap().entries.map((entry) {
-                final index = entry.key;
-                final task = entry.value;
-                return Positioned(
-                  left: 75,
-                  bottom: 85.0 + (index * 35), // Stack them upwards
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFFFBEB).withOpacity(0.95), // Light yellow tint for tasks
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFFFFD700).withOpacity(0.5)),
-                      boxShadow: const [
-                        BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(0, 2)),
-                      ],
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.star_rounded, size: 12, color: Color(0xFFFFB300)),
-                        const SizedBox(width: 4),
-                        Text(
-                          task.title,
-                          style: const TextStyle(
-                            color: Color(0xFF0F172A),
-                            fontWeight: FontWeight.bold,
-                            fontSize: 11,
+            // 5b. Active Task Thought Bubbles (all flavors, top of banner)
+            Positioned(
+              top: 52,
+              left: 12,
+              right: 12,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // "Now" label
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withOpacity(0.45),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 6, height: 6,
+                            margin: const EdgeInsets.only(right: 4),
+                            decoration: const BoxDecoration(
+                              color: Color(0xFF4ADE80),
+                              shape: BoxShape.circle,
+                            ),
                           ),
-                        ),
-                      ],
+                          const Text('Now', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
+                        ],
+                      ),
                     ),
-                  ),
-                );
-              }),
+                    const SizedBox(height: 5),
+                    // Thought bubbles for each active task
+                    if (activeTasks.isEmpty)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.75),
+                          borderRadius: BorderRadius.circular(14),
+                          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 4)],
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text('⚓', style: TextStyle(fontSize: 11)),
+                            SizedBox(width: 5),
+                            Text('Smooth sailing — no pending tasks!',
+                              style: TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w600, fontSize: 11)),
+                          ],
+                        ),
+                      )
+                    else
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: activeTasks.take(5).map((task) {
+                          return Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Positioned(
+                                bottom: -8,
+                                left: 10,
+                                child: Row(
+                                  children: [
+                                    Container(width: 5, height: 5, decoration: BoxDecoration(color: Colors.white.withOpacity(0.85), shape: BoxShape.circle)),
+                                    const SizedBox(width: 2),
+                                    Container(width: 3, height: 3, decoration: BoxDecoration(color: Colors.white.withOpacity(0.6), shape: BoxShape.circle)),
+                                    const SizedBox(width: 2),
+                                    Container(width: 2, height: 2, decoration: BoxDecoration(color: Colors.white.withOpacity(0.4), shape: BoxShape.circle)),
+                                  ],
+                                ),
+                              ),
+                              Container(
+                                constraints: const BoxConstraints(maxWidth: 160),
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withOpacity(0.92),
+                                  borderRadius: BorderRadius.circular(14),
+                                  boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.2), blurRadius: 6, offset: const Offset(0, 2))],
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.check_circle_outline_rounded, size: 11, color: Color(0xFF059669)),
+                                    const SizedBox(width: 5),
+                                    Flexible(
+                                      child: Text(task.title,
+                                        style: const TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.bold, fontSize: 11),
+                                        overflow: TextOverflow.ellipsis),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          );
+                        }).toList(),
+                      ),
+                  ],
+                ),
+              ),
 
             // 6. Interactive Ship's Brass Bell (Center-Right)
             Positioned(
@@ -384,6 +455,23 @@ class _InteractiveLookoutDeckState extends State<InteractiveLookoutDeck>
                     color: Colors.white,
                     size: 18,
                   ),
+                ),
+              ),
+            ),
+
+            // 10. Debug Version Badge
+            Positioned(
+              bottom: 40,
+              right: 16,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.red.withOpacity(0.85),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: const Text(
+                  'v2.0 BUILD-14SEP',
+                  style: TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.bold),
                 ),
               ),
             ),

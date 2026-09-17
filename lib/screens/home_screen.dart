@@ -35,17 +35,15 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    
-    final now = DateTime.now();
-    final offset = (now.hour * hourHeight) + (now.minute / 60 * hourHeight);
-    
-    double initialTarget = offset - (2.5 * hourHeight);
-    if (initialTarget < 0) initialTarget = 0;
-    
-    _scrollController = ScrollController(initialScrollOffset: initialTarget);
+    _scrollController = ScrollController();
 
     _timer = Timer.periodic(const Duration(minutes: 1), (timer) {
       if (mounted) setState(() {});
+    });
+
+    // Scroll to current time after first frame (header height is only known then)
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scrollToCurrentTime(animated: false);
     });
   }
 
@@ -56,18 +54,27 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
-  void _scrollToCurrentTime() {
+  void _scrollToCurrentTime({bool animated = true}) {
     final now = DateTime.now();
-    final offset = (now.hour * hourHeight) + (now.minute / 60 * hourHeight);
-    
-    double target = offset - (2.5 * hourHeight);
+    final timelineOffset = (now.hour * hourHeight) + (now.minute / 60.0 * hourHeight);
+    // Approximate header height: banner (55% screen) + margin + weather section
+    final screenHeight = MediaQuery.of(context).size.height;
+    final headerHeight = _isBannerExpanded ? (screenHeight * 0.55 + 120.0) : 60.0;
+
+    double target = headerHeight + timelineOffset - (2.5 * hourHeight);
     if (target < 0) target = 0;
 
-    _scrollController.animateTo(
-      target,
-      duration: const Duration(milliseconds: 500),
-      curve: Curves.easeInOutCubic,
-    );
+    if (animated) {
+      _scrollController.animateTo(
+        target,
+        duration: const Duration(milliseconds: 500),
+        curve: Curves.easeInOutCubic,
+      );
+    } else {
+      if (_scrollController.hasClients) {
+        _scrollController.jumpTo(target);
+      }
+    }
   }
 
   void _showAddEntryDialog(BuildContext context, CalendarProvider provider) {
@@ -130,53 +137,45 @@ class _HomeScreenState extends State<HomeScreen> {
         final currentMinuteOffset = (now.hour * hourHeight) + (now.minute / 60.0 * hourHeight);
 
         return Scaffold(
-          body: Column(
-            children: [
-              // Collapsible Daily Poster Banner
-              _buildCollapsibleBanner(colorScheme),
-
-              // Non-blocking Morning Briefing / Weather Bar
-              _buildWeatherSection(provider, colorScheme),
-
-              // 24h Dual Timeline
-              Expanded(
-                child: SingleChildScrollView(
-                  controller: _scrollController,
-                  child: SizedBox(
-                    height: 24 * hourHeight,
-                    child: Stack(
-                      children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            _buildTimeGutter(colorScheme),
-                            VerticalDivider(width: 1, thickness: 1, color: colorScheme.outline.withOpacity(0.2)),
-                            Expanded(child: _buildColumn(provider, true, colorScheme)),
-                            VerticalDivider(width: 1, thickness: 1, color: colorScheme.outline.withOpacity(0.2)),
-                            Expanded(child: _buildColumn(provider, false, colorScheme)),
-                          ],
-                        ),
-                        // Live Timeline Note Ribbons (Captain's Log Pins)
-                        ...provider.journalNotes.map((note) {
-                          final noteHour = note.timestamp.hour + (note.timestamp.minute / 60.0);
-                          return Positioned(
-                            top: (noteHour * hourHeight) - 10,
-                            left: 54,
-                            right: 8,
-                            child: _buildTimelineNoteRibbon(note, provider, colorScheme),
-                          );
-                        }).toList(),
-
-                        // Live Current Time Indicator Line
-                        if (isToday) _buildCurrentTimeIndicator(currentMinuteOffset, colorScheme, provider),
-                      ],
-                    ),
+          body: CustomScrollView(
+            controller: _scrollController,
+            slivers: [
+              // Collapsible Banner
+              SliverToBoxAdapter(child: _buildCollapsibleBanner(colorScheme)),
+              // Weather / Briefing section
+              SliverToBoxAdapter(child: _buildWeatherSection(provider, colorScheme)),
+              // 24h Timeline (full fixed height — page scroll handles navigation)
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  height: 24 * hourHeight,
+                  child: Stack(
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _buildTimeGutter(colorScheme),
+                          VerticalDivider(width: 1, thickness: 1, color: colorScheme.outline.withOpacity(0.2)),
+                          Expanded(child: _buildColumn(provider, true, colorScheme)),
+                          VerticalDivider(width: 1, thickness: 1, color: colorScheme.outline.withOpacity(0.2)),
+                          Expanded(child: _buildColumn(provider, false, colorScheme)),
+                        ],
+                      ),
+                      ...provider.journalNotes.map((note) {
+                        final noteHour = note.timestamp.hour + (note.timestamp.minute / 60.0);
+                        return Positioned(
+                          top: (noteHour * hourHeight) - 10,
+                          left: 54,
+                          right: 8,
+                          child: _buildTimelineNoteRibbon(note, provider, colorScheme),
+                        );
+                      }).toList(),
+                      if (isToday) _buildCurrentTimeIndicator(currentMinuteOffset, colorScheme, provider),
+                    ],
                   ),
                 ),
               ),
-
-              // Collapsible Bottom Drawer (Inbox & Logbook)
-              _buildCollapsibleBottomTray(provider, colorScheme),
+              // Bottom tray
+              SliverToBoxAdapter(child: _buildCollapsibleBottomTray(provider, colorScheme)),
             ],
           ),
           floatingActionButton: Padding(
@@ -494,11 +493,8 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildCollapsibleBanner(ColorScheme colorScheme) {
-    return AnimatedCrossFade(
-      firstChild: InteractiveLookoutDeck(
-        onToggleCollapse: () => setState(() => _isBannerExpanded = false),
-      ),
-      secondChild: Padding(
+    if (!_isBannerExpanded) {
+      return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 2.0),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.end,
@@ -529,9 +525,10 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ],
         ),
-      ),
-      crossFadeState: _isBannerExpanded ? CrossFadeState.showFirst : CrossFadeState.showSecond,
-      duration: const Duration(milliseconds: 250),
+      );
+    }
+    return InteractiveLookoutDeck(
+      onToggleCollapse: () => setState(() => _isBannerExpanded = false),
     );
   }
 

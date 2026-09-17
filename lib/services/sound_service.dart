@@ -87,14 +87,22 @@ class SoundService extends ChangeNotifier {
 
   /// Plays startup atmosphere (gentle ocean swell + crow caw)
   Future<void> playStartupSound() async {
+    // Wait for audio session to be fully ready on Android
+    await Future.delayed(const Duration(milliseconds: 800));
     if (!_soundEnabled) return;
     try {
-      // Start sea wave ambiance
-      await _ambientPlayer.play(AssetSource('audio/ocean_waves.wav'), volume: 0.5);
-      // Crow caws after slight tide intro
-      Future.delayed(const Duration(milliseconds: 350), () {
-        if (_soundEnabled) {
-          playCrowCaw();
+      // Start gentle sea wave ambiance first
+      await _ambientPlayer.play(AssetSource('audio/ocean_waves.wav'), volume: 0.45);
+      // Crow caws after the tide intro — crow only, no wave restart
+      Future.delayed(const Duration(milliseconds: 700), () async {
+        if (!_soundEnabled) return;
+        try {
+          final rate = 0.9 + (math.Random().nextDouble() * 0.2);
+          await _crowPlayer.stop();
+          await _crowPlayer.setPlaybackRate(rate);
+          await _crowPlayer.play(AssetSource('audio/crow_caw.wav'), volume: 0.85);
+        } catch (e) {
+          debugPrint('Error playing startup crow caw: $e');
         }
       });
     } catch (e) {

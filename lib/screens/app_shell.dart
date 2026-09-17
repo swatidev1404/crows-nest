@@ -323,6 +323,13 @@ class AppShell extends StatelessWidget {
               onTap: () => _onItemTapped(2, context),
             ),
             ListTile(
+              leading: Icon(Icons.wb_cloudy_rounded, color: colorScheme.secondary),
+              title: const Text('Weather Tags'),
+              subtitle: const Text('Smart day conditions & rules', style: TextStyle(fontSize: 11)),
+              selected: _calculateSelectedIndex(context) == 4,
+              onTap: () => _onItemTapped(4, context),
+            ),
+            ListTile(
               leading: Icon(Icons.explore_rounded, color: colorScheme.primary),
               title: const Text(
                 "Sailor's Almanac",
