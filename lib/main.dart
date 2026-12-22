@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:crows_nest/screens/app_shell.dart';
 import 'package:crows_nest/screens/home_screen.dart';
+import 'screens/crew_chat.dart';
 import 'package:crows_nest/providers/calendar_provider.dart';
 import 'package:crows_nest/providers/theme_provider.dart';
 import 'package:crows_nest/services/sound_service.dart';
@@ -32,6 +33,7 @@ final GoRouter _router = GoRouter(
   navigatorKey: _rootNavigatorKey,
   initialLocation: '/',
   routes: [
+    GoRoute(path: '/', builder: (context, state) => const CrewChat()),
     ShellRoute(
       navigatorKey: _shellNavigatorKey,
       builder: (context, state, child) {
@@ -39,7 +41,7 @@ final GoRouter _router = GoRouter(
       },
       routes: [
         GoRoute(
-          path: '/',
+          path: '/timeline',
           builder: (context, state) => const HomeScreen(),
         ),
         GoRoute(

@@ -121,7 +121,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
   void _openDayInTimeline(BuildContext context) {
     final provider = Provider.of<CalendarProvider>(context, listen: false);
     provider.setDate(_selectedDate);
-    GoRouter.of(context).go('/');
+    GoRouter.of(context).go('/timeline');
   }
 
   @override

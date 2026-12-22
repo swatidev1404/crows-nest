@@ -76,6 +76,15 @@ class RoutineStore {
   Future<void> save(CalendarRoutine r) => _write(r, false);
 
   Future<void> _write(CalendarRoutine r, bool stop) async {
+    final db = await DatabaseService().database;
+    await db.transaction((txn) => writeIn(txn, r, stop: stop));
+  }
+
+  Future<void> writeIn(
+    Transaction txn,
+    CalendarRoutine r, {
+    bool stop = false,
+  }) async {
     final day = dayKey(r.effective);
     if (day.compareTo(dayKey(DateTime.now())) < 0 ||
         r.title.trim().isEmpty ||
@@ -84,28 +93,25 @@ class RoutineStore {
         r.minute + r.duration > 1440) {
       throw ArgumentError('Invalid routine date or duration');
     }
-    final db = await DatabaseService().database;
     final id = r.id.isEmpty
         ? List.generate(
             16,
             (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
           ).join()
         : r.id;
-    await db.transaction((txn) async {
-      // Changing this and following occurrences supersedes future revisions.
-      await txn.delete(
-        'routine_versions',
-        where: 'series = ? AND effective >= ?',
-        whereArgs: [id, day],
-      );
-      await txn.insert('routine_versions', {
-        'series': id,
-        'effective': day,
-        'title': r.title.trim(),
-        'cadence': stop ? 'stopped' : r.cadence.name,
-        'minute': r.minute,
-        'duration': r.duration,
-      });
+    // Changing this and following occurrences supersedes future revisions.
+    await txn.delete(
+      'routine_versions',
+      where: 'series = ? AND effective >= ?',
+      whereArgs: [id, day],
+    );
+    await txn.insert('routine_versions', {
+      'series': id,
+      'effective': day,
+      'title': r.title.trim(),
+      'cadence': stop ? 'stopped' : r.cadence.name,
+      'minute': r.minute,
+      'duration': r.duration,
     });
   }
 

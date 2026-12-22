@@ -26,7 +26,7 @@ class DatabaseService {
     final path = join(dbPath, 'crows_nest.db');
     return await openDatabase(
       path,
-      version: 6,
+      version: 7,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
     );
@@ -90,6 +90,7 @@ class DatabaseService {
       ''');
     }
     if (oldVersion < 6) await _installScheduling(db);
+    if (oldVersion < 7) await _installCrew(db);
   }
 
   Future<void> _createDB(Database db, int version) async {
@@ -178,6 +179,18 @@ class DatabaseService {
       )
     ''');
     await _installScheduling(db);
+    await _installCrew(db);
+  }
+
+  Future<void> _installCrew(Database db) async {
+    await db.execute('''CREATE TABLE crew_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, sender TEXT NOT NULL,
+      body TEXT NOT NULL, audience TEXT NOT NULL, sent INTEGER NOT NULL,
+      draft TEXT, decision TEXT)''');
+    await db.execute('''CREATE TABLE crew_links (
+      member TEXT NOT NULL, messageId INTEGER NOT NULL,
+      PRIMARY KEY(member, messageId),
+      FOREIGN KEY(messageId) REFERENCES crew_messages(id) ON DELETE CASCADE)''');
   }
 
   Future<void> _installScheduling(Database db) async {
@@ -457,10 +470,14 @@ class DatabaseService {
     final taskBlueprints = await db.query('task_blueprints');
     final journalNotes = await db.query('journal_notes');
     final appSettings = await db.query('app_settings');
+    final chat = await db.transaction((txn) async => (
+      messages: await txn.query('crew_messages', orderBy: 'id'),
+      links: await txn.query('crew_links'),
+    ));
 
     return {
       'app': 'crows_nest',
-      'version': 2,
+      'version': 3,
       'exported_at': DateTime.now().toIso8601String(),
       'data': {
         'blocks': blocks,
@@ -473,6 +490,8 @@ class DatabaseService {
         'journal_notes': journalNotes,
         'routine_versions': await db.query('routine_versions'),
         'routine_results': await db.query('routine_results'),
+        'crew_messages': chat.messages,
+        'crew_links': chat.links,
         'app_settings': appSettings,
       },
     };
@@ -498,6 +517,8 @@ class DatabaseService {
       'journal_notes': 0,
       'routine_versions': 0,
       'routine_results': 0,
+      'crew_messages': 0,
+      'crew_links': 0,
       'app_settings': 0,
     };
 
@@ -512,6 +533,10 @@ class DatabaseService {
         await txn.delete('task_blueprints');
         if (data['routine_versions'] is List) await txn.delete('routine_versions');
         if (data['routine_results'] is List) await txn.delete('routine_results');
+        if (data['crew_messages'] is List && data['crew_links'] is List) {
+          await txn.delete('crew_links');
+          await txn.delete('crew_messages');
+        }
         await txn.delete('journal_notes');
       }
 
@@ -542,6 +567,24 @@ class DatabaseService {
       summary['journal_notes'] = await insertRows('journal_notes', data['journal_notes']);
       summary['routine_versions'] = await insertRows('routine_versions', data['routine_versions']);
       summary['routine_results'] = await insertRows('routine_results', data['routine_results']);
+      // Remap imported IDs when merging so links cannot attach to older chats.
+      final messages = data['crew_messages'];
+      final links = data['crew_links'];
+      if (messages is List && links is List) {
+        final ids = <int, int>{};
+        for (final message in messages) {
+          final row = Map<String, dynamic>.from(message as Map);
+          final old = row.remove('id') as int;
+          ids[old] = await txn.insert('crew_messages', row);
+        }
+        summary['crew_messages'] = ids.length;
+        for (final link in links) {
+          await txn.insert('crew_links', {
+            'member': link['member'], 'messageId': ids[link['messageId']]!,
+          });
+        }
+        summary['crew_links'] = links.length;
+      }
       summary['app_settings'] = await insertRows('app_settings', data['app_settings']);
     });
 

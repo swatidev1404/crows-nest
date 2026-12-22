@@ -30,13 +30,19 @@ class AppShell extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 10),
-            const Text(
+            const Flexible(child: Text(
               "Crow's Nest",
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(fontWeight: FontWeight.bold, letterSpacing: 0.4),
-            ),
+            )),
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Crew chat',
+            icon: const Icon(Icons.forum_outlined),
+            onPressed: () => GoRouter.of(context).go('/'),
+          ),
           PopupMenuButton<AppThemeMode>(
             tooltip: 'Switch Theme',
             icon: Icon(
@@ -362,7 +368,7 @@ class AppShell extends StatelessWidget {
         onDestinationSelected: (index) {
           switch (index) {
             case 0:
-              GoRouter.of(context).go('/');
+              GoRouter.of(context).go('/timeline');
               break;
             case 1:
               GoRouter.of(context).go('/calendar');
@@ -424,7 +430,7 @@ class AppShell extends StatelessWidget {
     
     switch (index) {
       case 0:
-        GoRouter.of(context).go('/');
+        GoRouter.of(context).go('/timeline');
         break;
       case 1:
         GoRouter.of(context).go('/calendar');
