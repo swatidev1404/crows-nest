@@ -74,12 +74,15 @@ class Rule {
     RangeError.checkValueInInterval(ordinal.abs(), 1, 31);
     return Rule.when((d) {
       if (!days.contains(d.weekday)) return false;
-      final step = ordinal > 0 ? -1 : 1;
-      var rank = 1;
-      var cursor = d.add(Duration(days: step));
-      while (cursor.month == d.month) {
-        if (days.contains(cursor.weekday)) rank++;
-        cursor = cursor.add(Duration(days: step));
+      // Count whole weeks arithmetically, then inspect at most six days.
+      final forward = ordinal > 0;
+      final span = forward
+          ? d.day - 1
+          : DateTime.utc(d.year, d.month + 1, 0).day - d.day;
+      var rank = 1 + (span ~/ 7) * days.length;
+      for (var offset = 1; offset <= span % 7; offset++) {
+        final weekday = (d.weekday - 1 + (forward ? -offset : offset)) % 7 + 1;
+        if (days.contains(weekday)) rank++;
       }
       return rank == ordinal.abs();
     });
@@ -144,27 +147,40 @@ class Recurrence {
     Iterable<DateTime> completions = const [],
   }) sync* {
     final first = _day(from);
-    final last = _day(through);
-    final done = completions.map(_day).where((d) => !d.isBefore(start)).toList()
-      ..sort();
+    final throughDay = _day(through);
+    final end = until != null && until!.isBefore(throughDay)
+        ? until!
+        : throughDay;
+    if (end.isBefore(first) || end.isBefore(start)) return;
+    // Capped series must count from their origin. For other queries keep
+    // just the latest prior completion and the count, without sorting history.
+    var day = maxOccurrences == null && first.isAfter(start) ? first : start;
     var completed = 0;
     var emitted = 0;
-    // Count limits are relative to the entire series, even on later pages.
-    var day = maxOccurrences == null && first.isAfter(start) ? first : start;
-    while (!day.isAfter(last) && !(until?.isBefore(day) ?? false)) {
-      while (completed < done.length && done[completed].isBefore(day)) {
+    DateTime? lastDone;
+    final counts = <DateTime, int>{};
+    for (final value in completions) {
+      final date = _day(value);
+      if (date.isBefore(start) || !date.isBefore(end)) continue;
+      if (date.isBefore(day)) {
         completed++;
+        if (lastDone == null || date.isAfter(lastDone)) lastDone = date;
+      } else {
+        counts[date] = (counts[date] ?? 0) + 1;
       }
+    }
+    while (!day.isAfter(end)) {
       if (maxCompletions != null && completed >= maxCompletions!) return;
-      final count = rule._count((
-        day: day,
-        start: start,
-        lastDone: completed == 0 ? null : done[completed - 1],
-      ));
+      final count = rule._count((day: day, start: start, lastDone: lastDone));
       for (var i = 0; i < count; i++) {
         if (!day.isBefore(first)) yield day;
         emitted++;
         if (emitted == maxOccurrences) return;
+      }
+      final finishes = counts[day];
+      if (finishes != null) {
+        completed += finishes;
+        lastDone = day;
       }
       day = day.add(const Duration(days: 1));
     }

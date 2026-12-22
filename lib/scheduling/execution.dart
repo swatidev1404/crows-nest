@@ -136,6 +136,11 @@ typedef _Revision = ({DateTime from, ScheduleEdit edit});
 /// No timers or system clock reads. The caller can wake at nextChange.
 class ExecutionEngine {
   final List<Booking> _fixed;
+  // Index single-day occurrences by local date, with a separate set for
+  // overnight and multi-day bookings. Long absences cost one entry each.
+  final _days = SplayTreeMap<DateTime, Set<Occurrence>>();
+  final _spanning = <Occurrence>{};
+  final _order = <Occurrence, int>{};
   final _items = <String, Occurrence>{};
   final _bySeries = <String, Set<Occurrence>>{};
   final _dependents = <String, Set<Occurrence>>{};
@@ -160,8 +165,59 @@ class ExecutionEngine {
       _items[id] ?? (throw ArgumentError('Unknown occurrence $id'));
 
   /// Calendar queries include hidden, future and finished occurrences.
-  Iterable<Occurrence> calendar(DateTime from, DateTime until) => _items.values
-      .where((o) => o.slot.start.isBefore(until) && o.slot.end.isAfter(from));
+  Iterable<Occurrence> calendar(DateTime from, DateTime until) sync* {
+    if (!from.isBefore(until)) return;
+    final first = _localDate(from);
+    final last = _localDate(until.subtract(const Duration(microseconds: 1)));
+    final results = <Occurrence>[];
+    void collect(Iterable<Occurrence> group) {
+      for (final o in group) {
+        if (o.slot.start.isBefore(until) && o.slot.end.isAfter(from)) {
+          results.add(o);
+        }
+      }
+    }
+
+    DateTime? day = _days.containsKey(first)
+        ? first
+        : _days.firstKeyAfter(first);
+    while (day != null && !day.isAfter(last)) {
+      collect(_days[day]!);
+      day = _days.firstKeyAfter(day);
+    }
+    collect(_spanning);
+    // Preserve the registration order of the original calendar API.
+    results.sort((a, b) => _order[a]!.compareTo(_order[b]!));
+    yield* results;
+  }
+
+  DateTime _localDate(DateTime instant) {
+    final d = instant.toLocal();
+    return DateTime.utc(d.year, d.month, d.day);
+  }
+
+  void _index(Occurrence o) {
+    final day = _localDate(o.slot.start);
+    final last = _localDate(
+      o.slot.end.subtract(const Duration(microseconds: 1)),
+    );
+    if (day != last) {
+      _spanning.add(o);
+    } else {
+      (_days[day] ??= <Occurrence>{}).add(o);
+    }
+  }
+
+  void _replaceSlot(Occurrence o, Booking next) {
+    if (!_spanning.remove(o)) {
+      final day = _localDate(o.slot.start);
+      final group = _days[day]!;
+      group.remove(o);
+      if (group.isEmpty) _days.remove(day);
+    }
+    o._slot = next;
+    _index(o);
+  }
 
   void _record(Occurrence o, ActionKind kind, {String? related}) {
     _log.add((
@@ -215,7 +271,9 @@ class ExecutionEngine {
       }
     }
     final o = Occurrence._(id, original, policy, deps).._slot = slot;
+    _order[o] = _items.length;
     _items[id] = o;
+    _index(o);
     _open.add(o);
     (_bySeries[series] ??= <Occurrence>{}).add(o);
     for (final d in deps) {
@@ -247,10 +305,13 @@ class ExecutionEngine {
   }
 
   void _move(Occurrence o, DateTime start) {
-    o._slot = Booking(
-      start,
-      start.add(o.slot.end.difference(o.slot.start)),
-      seriesId: o.series,
+    _replaceSlot(
+      o,
+      Booking(
+        start,
+        start.add(o.slot.end.difference(o.slot.start)),
+        seriesId: o.series,
+      ),
     );
   }
 
@@ -320,7 +381,7 @@ class ExecutionEngine {
           _record(o, ActionKind.noSlot);
         } else {
           _visible.remove(o);
-          o._slot = slot;
+          _replaceSlot(o, slot);
           o._phase = Phase.scheduled;
           _wakeAt(o, slot.start);
           _record(o, ActionKind.rescheduled);
@@ -375,13 +436,7 @@ class ExecutionEngine {
         ),
       );
     }
-    final plan = planRoutines(
-      routines: [routine],
-      from: _now,
-      through: through,
-      existing: busy,
-    );
-    return plan.proposed.firstOrNull;
+    return firstReplacement(routine, _now, through, busy);
   }
 
   Occurrence _actionable(String id) {
@@ -479,7 +534,7 @@ class ExecutionEngine {
     for (final entry in changes.entries) {
       final o = entry.key;
       _wakeAt(o, null);
-      o._slot = entry.value;
+      _replaceSlot(o, entry.value);
       o._policy = change.policy ?? o.policy;
       if (single) o._locked = true;
       o._phase = Phase.waiting;
