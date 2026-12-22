@@ -9,6 +9,8 @@ import 'package:crows_nest/models/weather_tag.dart';
 import 'package:crows_nest/models/execution_session.dart';
 import 'package:crows_nest/services/database_service.dart';
 
+import 'routine_day.dart';
+
 class CalendarScreen extends StatefulWidget {
   const CalendarScreen({super.key});
 
@@ -47,12 +49,13 @@ class _CalendarScreenState extends State<CalendarScreen> {
   }
 
   Future<void> _loadMonthData() async {
+    final month = _focusedMonth;
     setState(() => _isLoadingMonth = true);
     final charted = await _db.getChartedDatesInMonth(_focusedMonth.year, _focusedMonth.month);
-    final counts = await _db.getBlockCountsByDateInMonth(_focusedMonth.year, _focusedMonth.month);
+    final counts = await _db.getBlockCountsByDateInMonth(month.year, month.month);
     final tags = await _db.getWeatherTags();
 
-    if (mounted) {
+    if (mounted && month == _focusedMonth) {
       setState(() {
         _chartedDates = charted;
         _blockCounts = counts;
@@ -63,12 +66,13 @@ class _CalendarScreenState extends State<CalendarScreen> {
   }
 
   Future<void> _loadSelectedDayData() async {
+    final day = _selectedDate;
     setState(() => _isLoadingDay = true);
     final weather = await _db.getDayWeather(_selectedDate);
-    final blocks = await _db.getBlocksForDate(_selectedDate);
-    final sessions = await _db.getExecutionSessionsForDate(_selectedDate);
+    final blocks = await _db.getBlocksForDate(day);
+    final sessions = await _db.getExecutionSessionsForDate(day);
 
-    if (mounted) {
+    if (mounted && day == _selectedDate) {
       setState(() {
         _selectedDayWeather = weather;
         _selectedDayBlocks = blocks;
@@ -141,6 +145,8 @@ class _CalendarScreenState extends State<CalendarScreen> {
                   const SizedBox(height: 6),
                   _buildCalendarGrid(today, colorScheme),
                   const SizedBox(height: 16),
+                  RoutineDay(_selectedDate, key: ValueKey(_selectedDate)),
+                  const SizedBox(height: 12),
                   _buildDayPreviewCard(theme, today, colorScheme),
                   const SizedBox(height: 24),
                 ],

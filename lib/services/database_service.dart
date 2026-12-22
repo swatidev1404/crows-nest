@@ -26,19 +26,14 @@ class DatabaseService {
     final path = join(dbPath, 'crows_nest.db');
     return await openDatabase(
       path,
-      version: 5,
+      version: 6,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
     );
   }
 
   Future<void> _upgradeDB(Database db, int oldVersion, int newVersion) async {
-    if (oldVersion < 2) {
-      await db.execute('DROP TABLE IF EXISTS tasks');
-      await db.execute('DROP TABLE IF EXISTS blocks');
-      await db.execute('DROP TABLE IF EXISTS execution_sessions');
-      await _createDB(db, newVersion);
-    }
+    // Upgrade in place so a schema change never drops a user's timeline.
     if (oldVersion < 3) {
       await db.execute('ALTER TABLE blocks ADD COLUMN recurrence TEXT');
     }
@@ -94,6 +89,7 @@ class DatabaseService {
         )
       ''');
     }
+    if (oldVersion < 6) await _installScheduling(db);
   }
 
   Future<void> _createDB(Database db, int version) async {
@@ -181,7 +177,32 @@ class DatabaseService {
         tag TEXT NOT NULL
       )
     ''');
+    await _installScheduling(db);
   }
+
+  Future<void> _installScheduling(Database db) async {
+    await db.execute('''CREATE TABLE routine_versions (
+      series TEXT NOT NULL, effective TEXT NOT NULL, title TEXT NOT NULL,
+      cadence TEXT NOT NULL, minute INTEGER NOT NULL, duration INTEGER NOT NULL,
+      PRIMARY KEY(series, effective))''');
+    await db.execute('''CREATE TABLE routine_results (
+      day TEXT NOT NULL, series TEXT NOT NULL, title TEXT NOT NULL,
+      plannedStart TEXT NOT NULL, plannedEnd TEXT NOT NULL,
+      outcome TEXT NOT NULL, recordedAt TEXT NOT NULL,
+      PRIMARY KEY(day, series))''');
+    await db.execute('CREATE INDEX versions_by_day ON routine_versions(effective)');
+    await db.execute('CREATE INDEX blocks_by_day ON blocks(date, startTime)');
+    await db.execute('CREATE INDEX blocks_by_start ON blocks(startTime)');
+    await db.execute('CREATE INDEX sessions_by_start ON execution_sessions(startTime)');
+    await db.execute('CREATE INDEX tasks_by_block ON tasks(blockId)');
+    await db.execute('CREATE INDEX journal_by_date ON journal_notes(date)');
+    await db.execute('CREATE INDEX weather_by_date ON day_weather(date)');
+  }
+
+  List<String> _range(DateTime date) => [
+    DateTime(date.year,date.month,date.day).toIso8601String().split('T').first,
+    DateTime(date.year,date.month,date.day+1).toIso8601String().split('T').first,
+  ];
 
   // CRUD for Journal Notes (Captain's Log)
   Future<int> insertJournalNote(JournalNote note) async {
@@ -191,11 +212,10 @@ class DatabaseService {
 
   Future<List<JournalNote>> getJournalNotesForDate(DateTime date) async {
     final db = await database;
-    final dateStr = date.toIso8601String().split('T')[0];
     final maps = await db.query(
       'journal_notes',
-      where: 'date LIKE ?',
-      whereArgs: ['$dateStr%'],
+      where: 'date >= ? AND date < ?',
+      whereArgs: _range(date),
       orderBy: 'timestamp ASC',
     );
     return List.generate(maps.length, (i) => JournalNote.fromMap(maps[i]));
@@ -219,17 +239,18 @@ class DatabaseService {
 
   Future<List<Block>> getBlocksForDate(DateTime date) async {
     final db = await database;
-    final List<Map<String, dynamic>> blockMaps = await db.query('blocks');
-    List<Block> blocks = [];
-    for (var map in blockMaps) {
-      final block = Block.fromMap(map);
-      if (block.date.year == date.year && block.date.month == date.month && block.date.day == date.day) {
-        final tasks = await getTasksForBlock(block.id!);
-        blocks.add(block.copyWith(tasks: tasks));
-      }
+    final range = _range(date);
+    final rows = await db.query('blocks',where:'date >= ? AND date < ?',
+        whereArgs:range,orderBy:'startTime');
+    if (rows.isEmpty) return [];
+    final tasks = <int,List<Task>>{};
+    final linked = await db.rawQuery('''SELECT t.* FROM tasks t JOIN blocks b
+        ON b.id=t.blockId WHERE b.date >= ? AND b.date < ? ORDER BY t.id''',range);
+    for (final row in linked) {
+      (tasks[row['blockId'] as int] ??= []).add(Task.fromMap(row));
     }
-    blocks.sort((a, b) => a.startTime.compareTo(b.startTime));
-    return blocks;
+    return [for (final row in rows)
+      Block.fromMap(row).copyWith(tasks: tasks[row['id']] ?? <Task>[])];
   }
 
   Future<void> updateBlock(Block block) async {
@@ -278,13 +299,9 @@ class DatabaseService {
 
   Future<List<ExecutionSession>> getExecutionSessionsForDate(DateTime date) async {
     final db = await database;
-    // For now we just query all and filter, similarly to blocks.
-    final maps = await db.query('execution_sessions');
-    return maps.map((map) => ExecutionSession.fromMap(map)).where((s) {
-      return s.startTime.year == date.year &&
-             s.startTime.month == date.month &&
-             s.startTime.day == date.day;
-    }).toList();
+    final maps = await db.query('execution_sessions',
+        where:'startTime >= ? AND startTime < ?',whereArgs:_range(date));
+    return maps.map(ExecutionSession.fromMap).toList();
   }
 
   Future<void> updateExecutionSession(ExecutionSession session) async {
@@ -376,26 +393,26 @@ class DatabaseService {
   // Month & Day Aggregations for Calendar
   Future<Set<String>> getChartedDatesInMonth(int year, int month) async {
     final db = await database;
-    final m = month.toString().padLeft(2, '0');
-    final pattern = '$year-$m%';
+    final range = [DateTime(year,month).toIso8601String().split('T').first,
+      DateTime(year,month+1).toIso8601String().split('T').first];
     final maps = await db.query(
       'day_weather',
       columns: ['date'],
-      where: 'date LIKE ?',
-      whereArgs: [pattern],
+      where: 'date >= ? AND date < ?',
+      whereArgs: range,
     );
     return maps.map((row) => (row['date'] as String).split('T')[0]).toSet();
   }
 
   Future<Map<String, int>> getBlockCountsByDateInMonth(int year, int month) async {
     final db = await database;
-    final m = month.toString().padLeft(2, '0');
-    final pattern = '$year-$m%';
+    final range = [DateTime(year,month).toIso8601String().split('T').first,
+      DateTime(year,month+1).toIso8601String().split('T').first];
     final maps = await db.query(
       'blocks',
       columns: ['date'],
-      where: 'date LIKE ?',
-      whereArgs: [pattern],
+      where: 'date >= ? AND date < ?',
+      whereArgs: range,
     );
     final Map<String, int> counts = {};
     for (var row in maps) {
@@ -443,7 +460,7 @@ class DatabaseService {
 
     return {
       'app': 'crows_nest',
-      'version': 1,
+      'version': 2,
       'exported_at': DateTime.now().toIso8601String(),
       'data': {
         'blocks': blocks,
@@ -454,6 +471,8 @@ class DatabaseService {
         'block_blueprints': blockBlueprints,
         'task_blueprints': taskBlueprints,
         'journal_notes': journalNotes,
+        'routine_versions': await db.query('routine_versions'),
+        'routine_results': await db.query('routine_results'),
         'app_settings': appSettings,
       },
     };
@@ -477,6 +496,8 @@ class DatabaseService {
       'block_blueprints': 0,
       'task_blueprints': 0,
       'journal_notes': 0,
+      'routine_versions': 0,
+      'routine_results': 0,
       'app_settings': 0,
     };
 
@@ -489,6 +510,8 @@ class DatabaseService {
         await txn.delete('day_weather');
         await txn.delete('block_blueprints');
         await txn.delete('task_blueprints');
+        if (data['routine_versions'] is List) await txn.delete('routine_versions');
+        if (data['routine_results'] is List) await txn.delete('routine_results');
         await txn.delete('journal_notes');
       }
 
@@ -517,6 +540,8 @@ class DatabaseService {
       summary['block_blueprints'] = await insertRows('block_blueprints', data['block_blueprints']);
       summary['task_blueprints'] = await insertRows('task_blueprints', data['task_blueprints']);
       summary['journal_notes'] = await insertRows('journal_notes', data['journal_notes']);
+      summary['routine_versions'] = await insertRows('routine_versions', data['routine_versions']);
+      summary['routine_results'] = await insertRows('routine_results', data['routine_results']);
       summary['app_settings'] = await insertRows('app_settings', data['app_settings']);
     });
 
