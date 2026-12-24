@@ -1,0 +1,4 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/redscarf_background" />
+    <foreground android:drawable="@drawable/redscarf_foreground" />
+</adaptive-icon>
