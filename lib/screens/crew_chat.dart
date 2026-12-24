@@ -271,6 +271,7 @@ class _CrewChatState extends State<CrewChat> {
                     contentPadding: EdgeInsets.zero,
                     leading: avatar(m),
                     title: Text(m.label),
+                    subtitle: m == Member.scheduler ? const Text('Scheduler') : null,
                     trailing: DropdownButton<CrewMode>(
                       value: values[m],
                       items: [
@@ -320,6 +321,9 @@ class _CrewChatState extends State<CrewChat> {
     radius: radius,
     backgroundColor: m.tint,
     foregroundColor: Colors.white,
+    foregroundImage: m == Member.scheduler
+        ? const AssetImage('assets/images/captain_redscarf.webp')
+        : null,
     child: Icon(m.icon, size: radius * 1.2),
   );
 
@@ -366,7 +370,7 @@ class _CrewChatState extends State<CrewChat> {
                             avatar(m),
                           const SizedBox(height: 5),
                           Text(
-                            m?.label ?? 'All',
+                            m?.handle ?? 'All',
                             style: TextStyle(
                               fontSize: 12,
                               color: filter == m
@@ -400,6 +404,8 @@ class _CrewChatState extends State<CrewChat> {
 
   Widget welcome() {
     final theme = Theme.of(context);
+    final captain = filter == Member.scheduler &&
+        modes[Member.scheduler] != CrewMode.paused;
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
@@ -408,14 +414,18 @@ class _CrewChatState extends State<CrewChat> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              filter == null ? 'Your crew is here' : 'With ${filter!.label}',
+              captain
+                  ? 'Captain Redscarf here, skipper!'
+                  : filter == null ? 'Your crew is here' : 'With ${filter!.label}',
               style: theme.textTheme.headlineSmall?.copyWith(
                 fontWeight: FontWeight.bold,
               ),
             ),
             const SizedBox(height: 10),
             Text(
-              filter == null
+              captain
+                  ? 'I handle your schedule. Tell me what’s on deck or ask “What do I have tomorrow?”'
+                  : filter == null
                   ? 'Tap a member to see your messages together. Choose All to return to the group.'
                   : 'Only your exchanges with ${filter!.label} appear here. Choose All to see the group.',
             ),
@@ -431,7 +441,7 @@ class _CrewChatState extends State<CrewChat> {
                   trailing: const Icon(Icons.north_west_rounded, size: 17),
                   onTap: () => example(
                     filter == null && modes[m] == CrewMode.mentionsOnly
-                        ? '@${m.label} ${m.example}'
+                        ? '@${m.handle} ${m.example}'
                         : m.example,
                   ),
                 ),
@@ -683,7 +693,7 @@ class _CrewChatState extends State<CrewChat> {
                           decoration: InputDecoration(
                             hintText: filter == null
                                 ? 'Message crew or @mention'
-                                : 'Message ${filter!.label}',
+                                : 'Message ${filter!.handle}',
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(24),
                             ),

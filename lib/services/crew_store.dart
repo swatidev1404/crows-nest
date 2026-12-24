@@ -12,7 +12,10 @@ enum Member { scheduler, coach, tutor, finance }
 enum CrewMode { active, mentionsOnly, paused, removed }
 
 extension MemberDetails on Member {
-  String get label => name[0].toUpperCase() + name.substring(1);
+  String get label => this == Member.scheduler
+      ? 'Captain Redscarf'
+      : name[0].toUpperCase() + name.substring(1);
+  String get handle => this == Member.scheduler ? 'Redscarf' : label;
   String get example => switch (this) {
     Member.scheduler => 'Remind me to read every day at 8 pm for 20 minutes',
     Member.coach => 'Schedule walking weekdays at 7 am for 30 min',
@@ -91,7 +94,10 @@ class CrewStore {
   }
 
   // Narrow grammar by design. Never send private messages to a remote model.
-  static final _mention = RegExp(r'@(\w+)');
+  static final _mention = RegExp(
+    r'@(captain\s+redscarf\b|\w+)',
+    caseSensitive: false,
+  );
   static final _fitness = RegExp(
     r'\b(workouts?|exercise|gym|walk|walking|run|running|yoga)\b',
     caseSensitive: false,
@@ -167,11 +173,11 @@ class CrewStore {
     if (coordinated && member == Member.coach) {
       if (!_fitness.hasMatch(draft.title)) {
         return say(
-          'Scheduler has the plan. I can also show your workouts for today.',
+          'Captain Redscarf has the plan. I can also show your workouts for today.',
         );
       }
       return say(
-        'I’ll include ${draft.title} in your workout list once you confirm it with Scheduler.',
+        'I’ll include ${draft.title} in your workout list once you confirm it with Captain Redscarf.',
       );
     }
     final date = draft.effective;
@@ -191,8 +197,9 @@ class CrewStore {
     final detail = overlaps.isEmpty
         ? 'No overlap found on the first day.'
         : 'First day overlaps with ${overlaps.join(", ")}.';
+    final intro = member == Member.scheduler ? 'Ready for your approval, skipper.\n' : '';
     return say(
-      '${draft.title}\n${DateFormat.yMMMd().add_jm().format(start)} · ${draft.duration} min · ${draft.cadence.name}\n$detail',
+      '$intro${draft.title}\n${DateFormat.yMMMd().add_jm().format(start)} · ${draft.duration} min · ${draft.cadence.name}\n$detail',
       draft,
     );
   }
@@ -206,7 +213,9 @@ class CrewStore {
     final targets = <Member>{};
     for (final mention in _mention.allMatches(text)) {
       final name = mention[1]!.toLowerCase();
-      final m = Member.values.where((e) => e.name == name).firstOrNull;
+      final m = name == 'redscarf' || name.startsWith('captain ')
+          ? Member.scheduler
+          : Member.values.where((e) => e.name == name).firstOrNull;
       if (m == null || modes[m] == CrewMode.removed)
         throw FormatException('Unknown crew member @$name.');
       targets.add(m);
