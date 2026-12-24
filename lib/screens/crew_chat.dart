@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
@@ -95,6 +97,69 @@ class _CrewChatState extends State<CrewChat> {
       more = false;
     });
     load();
+  }
+
+  static const _voice = MethodChannel('crows_nest/voice');
+  bool _voiceAccepted = false;
+
+  Future<void> dictate() async {
+    if (busy || failed) return;
+    if (!_voiceAccepted) {
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('Use voice input?'),
+          content: const Text(
+            'Your Android speech service may send audio online, even when '
+            'Crew requests offline recognition. Crew receives text for you '
+            'to review before sending.\n\nTry “Schedule a walk tomorrow at 7 AM”.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('Start speaking'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || accepted != true || busy || failed) return;
+      _voiceAccepted = true;
+    }
+    focus.unfocus();
+    setState(() => busy = true);
+    try {
+      final spoken = await _voice.invokeMethod<String>('dictate');
+      if (!mounted || spoken == null) return;
+      // Android may transcribe "7 PM" as "7 p.m.".
+      final words = spoken.trim().replaceAllMapped(
+        RegExp(r'(\d)\s*([ap])\.\s*m\.?\b\.?', caseSensitive: false),
+        (m) => '${m[1]} ${m[2]}m',
+      );
+      if (words.isEmpty) {
+        notice('No speech detected. Try again or type a message.');
+        return;
+      }
+      final draft = input.text.trimRight();
+      final text = draft.isEmpty ? words : '$draft $words';
+      input.value = TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      );
+    } on PlatformException catch (error) {
+      notice(switch (error.code) {
+        'unavailable' => 'No Android speech service found. You can still type.',
+        'denied' => 'Check microphone access for your Android speech service.',
+        _ => 'Voice input failed. Try again or type a message.',
+      });
+    } on MissingPluginException {
+      notice('Voice input is unavailable on this device.');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
 
   Future<void> send() async {
@@ -580,7 +645,13 @@ class _CrewChatState extends State<CrewChat> {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+                        IconButton(
+                          tooltip: 'Dictate message',
+                          onPressed: locked ? null : dictate,
+                          icon: const Icon(Icons.mic_none_rounded),
+                        ),
+                      const SizedBox(width: 4),
                       IconButton.filled(
                         tooltip: 'Send',
                         onPressed: locked ? null : send,
