@@ -4,6 +4,10 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
+import 'package:provider/provider.dart';
+import '../providers/calendar_provider.dart';
+import '../services/activity_log.dart';
+import '../services/crew_language.dart';
 import '../services/crew_store.dart';
 
 extension _Appearance on Member {
@@ -69,12 +73,14 @@ class _CrewChatState extends State<CrewChat> {
     });
     try {
       final settings = modes.isEmpty ? await store.modes() : modes;
+      final timer = await store.timer();
       final rows = await store.page(
         filter,
         before: older ? messages.last['id'] as int : null,
       );
       if (!mounted || token != generation) return;
       setState(() {
+        active = timer;
         modes = settings;
         if (!older) messages.clear();
         messages.addAll(rows);
@@ -203,15 +209,160 @@ class _CrewChatState extends State<CrewChat> {
     }
   }
 
-  Future<void> send() async {
-    final text = input.text.trim();
+  Activity? active;
+
+  Future<void> chooseRepeat(MessageRow row, String choice) async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      final item = await store.offered(row);
+      if (!mounted) return;
+      var time = TimeOfDay.fromDateTime(item.start);
+      var duration = (item.elapsed(DateTime.now()).inSeconds / 60).ceil().clamp(1, 1440).toInt();
+      final days = <int>{};
+      if (choice == 'custom') {
+        days.add(item.start.weekday);
+        final accepted = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => StatefulBuilder(
+            builder: (ctx, redraw) => AlertDialog(
+              title: Text('Repeat ${item.title}'),
+              content: SingleChildScrollView(
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  const Text('Choose days each week. Starts after today.'),
+                  Wrap(spacing: 6, children: [
+                    for (var i = 1; i <= 7; i++)
+                      FilterChip(
+                        label: Text(DateFormat.E().format(DateTime(2024, 1, i))),
+                        selected: days.contains(i),
+                        onSelected: (on) => redraw(() {
+                          if (on) { days.add(i); } else { days.remove(i); }
+                        }),
+                      ),
+                  ]),
+                  TextButton.icon(
+                    icon: const Icon(Icons.schedule),
+                    label: Text(time.format(ctx)),
+                    onPressed: () async {
+                      final next = await showTimePicker(context: ctx, initialTime: time);
+                      if (ctx.mounted && next != null) redraw(() => time = next);
+                    },
+                  ),
+                  if (!item.instant)
+                    TextFormField(
+                      initialValue: duration.toString(),
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(labelText: 'Minutes'),
+                      onChanged: (v) => redraw(() => duration = int.tryParse(v) ?? 0),
+                    ),
+                  if (time.hour * 60 + time.minute + duration > 1440 || duration <= 0)
+                    const Text('Choose a duration that fits before midnight.'),
+                ]),
+              ),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Back')),
+                FilledButton(
+                  onPressed: days.isEmpty || duration <= 0 ||
+                          time.hour * 60 + time.minute + duration > 1440
+                      ? null : () => Navigator.pop(ctx, true),
+                  child: const Text('Save routine'),
+                ),
+              ],
+            ),
+          ),
+        );
+        if (accepted != true || !mounted) return;
+      }
+      final label = await store.repeatActivity(row, item, choice,
+          minute: time.hour * 60 + time.minute, duration: duration, weekdays: days);
+      if (!mounted) return;
+      setState(() {
+        final i = messages.indexOf(row);
+        if (i >= 0) messages[i] = {...row, 'decision': label};
+      });
+      _speak(label);
+    } on FormatException catch (error) {
+      notice(error.message);
+    } catch (_) {
+      notice('Could not save that choice. Your activity is still logged.');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Widget repeatChoices(MessageRow row, bool enabled) => Wrap(
+    spacing: 6,
+    children: [
+      for (final option in const {
+        'daily': 'Daily', 'weekdays': 'Weekdays', 'custom': 'Choose days & time',
+        'later': 'Just today', 'never': 'Don’t ask again',
+      }.entries)
+        ActionChip(
+          label: Text(option.value),
+          onPressed: enabled ? () => chooseRepeat(row, option.key) : null,
+        ),
+    ],
+  );
+
+  Widget activityControls(bool locked) {
+    final timer = active;
+    if (timer == null) return const SizedBox.shrink();
+    return Material(
+      color: Theme.of(context).colorScheme.secondaryContainer,
+      child: Row(children: [
+        const SizedBox(width: 12),
+        Expanded(child: Text(
+          '${timer.title} · ${timer.running ? "since ${DateFormat.jm().format(DateTime.fromMillisecondsSinceEpoch(timer.spans.last.first))}" : "paused"}',
+          maxLines: 1, overflow: TextOverflow.ellipsis,
+        )),
+        TextButton(
+          onPressed: locked ? null : () => send(timer.running ? 'Pause' : 'Resume'),
+          child: Text(timer.running ? 'Pause' : 'Resume'),
+        ),
+        TextButton(onPressed: locked ? null : () => send('Done'), child: const Text('Done')),
+      ]),
+    );
+  }
+
+  Future<void> send([String? quick, bool consume = false]) async {
+    final text = quick ?? input.text.trim();
     if (text.isEmpty || busy) return;
+    final response = text.trim().toLowerCase().replaceFirst(RegExp(r'[.!?]+$'), '').replaceAll('’', "'");
+    final choice = const {
+      'daily': 'daily', 'every day': 'daily', 'repeat daily': 'daily',
+      'weekdays': 'weekdays', 'just today': 'later', 'no': 'later',
+      "don't ask again": 'never', 'custom': 'custom',
+    }[response];
+    if (choice != null && messages.isNotEmpty) {
+      final latest = messages.first;
+      if (latest['decision'] == null && '${latest['draft']}'.startsWith('activity:')) {
+        final owner = Member.values.byName(latest['sender'] as String);
+        if (modes[owner] != CrewMode.paused && modes[owner] != CrewMode.removed) {
+          await chooseRepeat(latest, choice);
+          if (mounted && messages.isNotEmpty && messages.first['decision'] != null) {
+            input.clear();
+            drafts.remove(filter);
+          }
+          return;
+        }
+      }
+    }
     setState(() => busy = true);
     try {
       final replies = await store.send(text, filter, modes);
       if (!mounted) return;
-      input.clear();
-      drafts.remove(filter);
+      if (quick == null || consume) {
+        input.clear();
+        drafts.remove(filter);
+      }
+      if (quick != null || text.contains('@') || ActivityCommand.parse(text) != null) {
+        try {
+          await context.read<CalendarProvider>().refreshActivities();
+        } catch (_) {
+          notice('Chat saved. Reopen the timeline to refresh it.');
+        }
+        if (!mounted) return;
+      }
       await load();
       if (mounted && replies.isNotEmpty) _speak(replies.join('\n'));
     } on FormatException catch (e) {
@@ -404,8 +555,8 @@ class _CrewChatState extends State<CrewChat> {
 
   Widget welcome() {
     final theme = Theme.of(context);
-    final captain = filter == Member.scheduler &&
-        modes[Member.scheduler] != CrewMode.paused;
+    final captain = filter == Member.scheduler && modes[Member.scheduler] != CrewMode.paused ||
+        filter == null && modes[Member.scheduler] == CrewMode.active;
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
@@ -415,7 +566,7 @@ class _CrewChatState extends State<CrewChat> {
           children: [
             Text(
               captain
-                  ? 'Captain Redscarf here, skipper!'
+                  ? 'What are we doing now?'
                   : filter == null ? 'Your crew is here' : 'With ${filter!.label}',
               style: theme.textTheme.headlineSmall?.copyWith(
                 fontWeight: FontWeight.bold,
@@ -424,11 +575,18 @@ class _CrewChatState extends State<CrewChat> {
             const SizedBox(height: 10),
             Text(
               captain
-                  ? 'I handle your schedule. Tell me what’s on deck or ask “What do I have tomorrow?”'
+                  ? 'Start small, skipper. Tell me what you just did, or start a timer.'
                   : filter == null
                   ? 'Tap a member to see your messages together. Choose All to return to the group.'
                   : 'Only your exchanges with ${filter!.label} appear here. Choose All to see the group.',
             ),
+            if (captain) ...[
+              const SizedBox(height: 12),
+              Wrap(spacing: 8, children: [
+                for (final phrase in ['Drank water', 'Took vitamin E', 'Starting my workout'])
+                  ActionChip(label: Text(phrase), onPressed: () => example(phrase)),
+              ]),
+            ],
             const SizedBox(height: 18),
             for (final m in Member.values)
               if ((filter == null || filter == m) &&
@@ -529,6 +687,8 @@ class _CrewChatState extends State<CrewChat> {
                           ),
                         ),
                       )
+                    else if ((row['draft'] as String).startsWith('activity:'))
+                      repeatChoices(row, !busy && canAnswer)
                     else
                       Wrap(
                         spacing: 6,
@@ -607,6 +767,9 @@ class _CrewChatState extends State<CrewChat> {
             child: Column(
               children: [
                 people(),
+                if ((filter == null && modes[Member.scheduler] == CrewMode.active) ||
+                    filter == Member.scheduler || filter == Member.coach)
+                  activityControls(locked),
                 if (busy)
                   const LinearProgressIndicator(minHeight: 2)
                 else
@@ -646,16 +809,46 @@ class _CrewChatState extends State<CrewChat> {
                     onPressed: manage,
                     child: const Text('Paused · Manage crew'),
                   )
-                else if (messages.isNotEmpty)
+                else if (messages.isNotEmpty || filter == Member.scheduler || filter == null)
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     padding: const EdgeInsets.symmetric(horizontal: 14),
                     child: Row(
                       children: [
+                        if (filter == Member.scheduler || filter == Member.coach ||
+                            filter == null && modes[Member.scheduler] == CrewMode.active)
+                          ValueListenableBuilder<TextEditingValue>(
+                            valueListenable: input,
+                            builder: (_, value, child) {
+                              final name = value.text.trim();
+                              if (name.isEmpty || name.startsWith('@') ||
+                                  ActivityCommand.parse(name) != null ||
+                                  CrewLanguage.parse(name, DateTime.now()) != null ||
+                                  CrewLanguage.agenda(name) != null) {
+                                return const SizedBox.shrink();
+                              }
+                              return Row(children: [
+                                ActionChip(
+                                  label: const Text('✓ Done now'),
+                                  onPressed: locked ? null : () => send('Log $name', true),
+                                ),
+                                const SizedBox(width: 8),
+                                if (active == null)
+                                  ActionChip(
+                                    label: const Text('▶ Start timer'),
+                                    onPressed: locked ? null : () => send('Start $name', true),
+                                  ),
+                                const SizedBox(width: 8),
+                              ]);
+                            },
+                          ),
                         for (final text in [
                           if (filter == null ||
                               filter == Member.scheduler ||
                               filter == Member.coach) ...[
+                            'Log …',
+                            'Start …',
+                            'Spent an hour …',
                             'Today',
                             'Tomorrow',
                             'Yesterday',
@@ -671,7 +864,7 @@ class _CrewChatState extends State<CrewChat> {
                             padding: const EdgeInsets.only(right: 8),
                             child: ActionChip(
                               label: Text(text),
-                              onPressed: locked ? null : () => example(text),
+                              onPressed: locked ? null : () => example(text.replaceFirst('…', '')),
                             ),
                           ),
                       ],
@@ -713,7 +906,7 @@ class _CrewChatState extends State<CrewChat> {
                       const SizedBox(width: 4),
                       IconButton.filled(
                         tooltip: 'Send',
-                        onPressed: locked ? null : send,
+                        onPressed: locked ? null : () => send(),
                         icon: const Icon(Icons.arrow_upward_rounded),
                       ),
                     ],

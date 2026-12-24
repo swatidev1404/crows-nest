@@ -45,7 +45,12 @@ class _HomeScreenState extends State<HomeScreen> {
     _scrollController = ScrollController(initialScrollOffset: initialTarget);
 
     _timer = Timer.periodic(const Duration(minutes: 1), (timer) {
-      if (mounted) setState(() {});
+      if (!mounted) return;
+      final calendar = context.read<CalendarProvider>();
+      if (calendar.activities.any((a) => a.running)) {
+        calendar.refreshActivities();
+      }
+      setState(() {});
     });
   }
 
@@ -828,6 +833,29 @@ class _HomeScreenState extends State<HomeScreen> {
               child: _buildExecutionSessionWidget(session, block),
             );
           }).toList(),
+        if (!isPlan)
+          for (final a in provider.activities)
+            Positioned(
+              top: (a.start.hour + a.start.minute / 60) * hourHeight,
+              left: 4,
+              right: 4,
+              height: (a.end.difference(a.start).inSeconds / 3600 * hourHeight)
+                  .clamp(18.0, 24 * hourHeight).toDouble(),
+              child: Tooltip(
+                message: a.label,
+                child: Container(
+                  alignment: Alignment.topLeft,
+                  padding: const EdgeInsets.symmetric(horizontal: 5),
+                  decoration: BoxDecoration(
+                    color: colorScheme.tertiaryContainer,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text('${a.instant ? "✓" : "◷"} ${a.title}',
+                      maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: colorScheme.onTertiaryContainer)),
+                ),
+              ),
+            ),
       ],
     );
   }

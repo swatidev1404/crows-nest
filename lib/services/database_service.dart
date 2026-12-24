@@ -27,7 +27,7 @@ class DatabaseService {
     final path = join(dbPath, 'crows_nest.db');
     return await openDatabase(
       path,
-      version: 7,
+      version: 8,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
     );
@@ -92,6 +92,7 @@ class DatabaseService {
     }
     if (oldVersion < 6) await _installScheduling(db);
     if (oldVersion < 7) await _installCrew(db);
+    if (oldVersion < 8) await _installActivities(db);
   }
 
   Future<void> _createDB(Database db, int version) async {
@@ -181,6 +182,19 @@ class DatabaseService {
     ''');
     await _installScheduling(db);
     await _installCrew(db);
+    await _installActivities(db);
+  }
+
+  Future<void> _installActivities(Database db) async {
+    await db.execute('CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+    await db.execute('''CREATE TABLE activities (
+      id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL, nameKey TEXT NOT NULL,
+      started INTEGER NOT NULL, ended INTEGER, spans TEXT NOT NULL,
+      state TEXT NOT NULL CHECK(state IN ('running','paused','instant','finished')))''');
+    await db.execute('CREATE INDEX activity_day ON activities(started)');
+    await db.execute('CREATE INDEX activity_history ON activities(nameKey,started)');
+    await db.execute("""CREATE UNIQUE INDEX one_timer ON activities((1))
+      WHERE state IN ('running','paused')""");
   }
 
   Future<void> _installCrew(Database db) async {
@@ -460,7 +474,7 @@ class DatabaseService {
   static const backupTables = [
     'blocks', 'tasks', 'execution_sessions', 'weather_tags', 'day_weather',
     'block_blueprints', 'task_blueprints', 'journal_notes', 'routine_versions',
-    'routine_results', 'crew_messages', 'crew_links', 'app_settings',
+    'routine_results', 'crew_messages', 'crew_links', 'app_settings', 'activities',
   ];
 
   Future<Map<String, dynamic>> exportAllDataAsJson() async {
@@ -473,7 +487,7 @@ class DatabaseService {
       }
       return {
         'app': 'crows_nest',
-        'version': 3,
+        'version': 4,
         'exported_at': DateTime.now().toIso8601String(),
         'data': data,
       };
@@ -483,11 +497,16 @@ class DatabaseService {
   static Map<String, dynamic> checkedBackup(Object? input) {
     const invalid = FormatException('Incomplete or incompatible Crew backup.');
     if (input is! Map<String, dynamic> || input['app'] != 'crows_nest' ||
-        input['version'] != 3 || DateTime.tryParse('${input['exported_at']}') == null) {
+        ![3, 4].contains(input['version']) || DateTime.tryParse('${input['exported_at']}') == null) {
       throw invalid;
     }
-    final data = input['data'];
-    if (data is! Map<String, dynamic> || data.length != backupTables.length) throw invalid;
+    final raw = input['data'];
+    if (raw is! Map<String, dynamic>) throw invalid;
+    final data = <String, dynamic>{
+      if (input['version'] == 3) 'activities': <dynamic>[],
+      ...raw,
+    };
+    if (data.length != backupTables.length) throw invalid;
     var count = 0;
     for (final table in backupTables) {
       final rows = data[table];
@@ -499,6 +518,16 @@ class DatabaseService {
       }
     }
     if (count == 0) throw invalid;
+    for (final row in data['activities'] as List) {
+      final spans = jsonDecode(row['spans'] as String);
+      if (spans is! List || spans.isEmpty) throw invalid;
+      for (var i = 0; i < spans.length; i++) {
+        final span = spans[i];
+        final open = row['state'] == 'running' && i == spans.length - 1;
+        if (span is! List || span.length != (open ? 1 : 2) ||
+            span.any((v) => v is! int) || span.last < span.first) throw invalid;
+      }
+    }
     for (final setting in data['app_settings'] as List) {
       if (setting['key'] is! String || setting['value'] is! String) throw invalid;
       if (setting['key'] == 'crew.modes') {
@@ -561,11 +590,13 @@ class DatabaseService {
       'routine_results': 0,
       'crew_messages': 0,
       'crew_links': 0,
+      'activities': 0,
       'app_settings': 0,
     };
 
     await db.transaction((txn) async {
       if (replaceExisting) {
+        if (data['activities'] is List) await txn.delete('activities');
         if (data['blocks'] is List) await txn.delete('blocks');
         if (data['tasks'] is List) await txn.delete('tasks');
         if (data['execution_sessions'] is List) await txn.delete('execution_sessions');
@@ -591,7 +622,7 @@ class DatabaseService {
             await txn.insert(
               table,
               cleanMap,
-              conflictAlgorithm: ConflictAlgorithm.replace,
+              conflictAlgorithm: table == 'activities' ? ConflictAlgorithm.abort : ConflictAlgorithm.replace,
             );
             count++;
           }
@@ -627,6 +658,7 @@ class DatabaseService {
         }
         summary['crew_links'] = links.length;
       }
+      summary['activities'] = await insertRows('activities', data['activities']);
       summary['app_settings'] = await insertRows('app_settings', data['app_settings']);
     });
 

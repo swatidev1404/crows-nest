@@ -1,3 +1,4 @@
+import '../services/activity_log.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
@@ -30,6 +31,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
   bool _isLoadingDay = true;
   DayWeather? _selectedDayWeather;
   List<Block> _selectedDayBlocks = [];
+  List<ActivitySlice> _activities = [];
   List<ExecutionSession> _selectedDaySessions = [];
   List<WeatherTag> _allWeatherTags = [];
 
@@ -71,12 +73,14 @@ class _CalendarScreenState extends State<CalendarScreen> {
     final weather = await _db.getDayWeather(_selectedDate);
     final blocks = await _db.getBlocksForDate(day);
     final sessions = await _db.getExecutionSessionsForDate(day);
+    final activities = await ActivityLog.day(day);
 
     if (mounted && day == _selectedDate) {
       setState(() {
         _selectedDayWeather = weather;
         _selectedDayBlocks = blocks;
         _selectedDaySessions = sessions;
+        _activities = activities;
         _isLoadingDay = false;
       });
     }
@@ -145,6 +149,24 @@ class _CalendarScreenState extends State<CalendarScreen> {
                   const SizedBox(height: 6),
                   _buildCalendarGrid(today, colorScheme),
                   const SizedBox(height: 16),
+                  if (!_isLoadingDay && _activities.isNotEmpty)
+                    Card(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const Padding(
+                            padding: EdgeInsets.fromLTRB(16, 14, 16, 4),
+                            child: Text('Activity log', style: TextStyle(fontWeight: FontWeight.bold)),
+                          ),
+                          for (final a in _activities)
+                            ListTile(
+                              dense: true,
+                              leading: Icon(a.instant ? Icons.check_circle_outline : Icons.timer_outlined),
+                              title: Text(a.label),
+                            ),
+                        ],
+                      ),
+                    ),
                   RoutineDay(_selectedDate, key: ValueKey(_selectedDate)),
                   const SizedBox(height: 12),
                   _buildDayPreviewCard(theme, today, colorScheme),
@@ -428,7 +450,9 @@ class _CalendarScreenState extends State<CalendarScreen> {
         _selectedDate.day == today.day;
     final isCharted = _selectedDayWeather != null;
 
-    int totalLoggedMinutes = 0;
+    int totalLoggedMinutes = _activities.fold<Duration>(
+      Duration.zero, (sum, a) => sum + a.end.difference(a.start),
+    ).inMinutes;
     for (var session in _selectedDaySessions) {
       final end = session.endTime ?? (isToday ? DateTime.now() : session.startTime);
       totalLoggedMinutes += end.difference(session.startTime).inMinutes;

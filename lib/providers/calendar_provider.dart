@@ -1,3 +1,4 @@
+import '../services/activity_log.dart';
 import 'package:flutter/material.dart';
 import 'dart:convert';
 import 'package:crows_nest/models/block.dart';
@@ -40,11 +41,23 @@ class CalendarProvider extends ChangeNotifier {
   List<JournalNote> _journalNotes = [];
   List<JournalNote> get journalNotes => _journalNotes;
 
+  List<ActivitySlice> activities = [];
+
+  Future<void> refreshActivities() async {
+    final date = _currentDate;
+    final next = await ActivityLog.day(date);
+    if (date == _currentDate) {
+      activities = next;
+      notifyListeners();
+    }
+  }
+
   CalendarProvider() {
     _loadAllData();
   }
 
   Future<void> _loadAllData() async {
+    await refreshActivities();
     _currentDayWeather = await _db.getDayWeather(_currentDate);
     _blocks = await _db.getBlocksForDate(_currentDate);
     _executionSessions = await _db.getExecutionSessionsForDate(_currentDate);

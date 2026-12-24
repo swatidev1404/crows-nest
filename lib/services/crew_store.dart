@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:intl/intl.dart';
 import 'package:sqflite/sqflite.dart';
 
+import 'activity_log.dart';
 import 'crew_language.dart';
 import 'database_service.dart';
 import 'routine_store.dart';
@@ -71,13 +72,14 @@ class CrewStore {
     String body,
     Set<Member> audience, {
     CalendarRoutine? draft,
+    String? offer,
   }) async {
     final id = await tx.insert('crew_messages', {
       'audience': audience.map((m) => m.label).join(', '),
       'sender': sender?.name ?? 'me',
       'body': body,
       'sent': DateTime.now().millisecondsSinceEpoch,
-      'draft': draft == null
+      'draft': offer != null ? 'activity:$offer' : draft == null
           ? null
           : jsonEncode({
               'series': '',
@@ -151,11 +153,18 @@ class CrewStore {
       final items = (await _routines.load(date))
           .where((r) => member != Member.coach || _fitness.hasMatch(r.title));
       final label = member == Member.coach ? 'workouts' : 'routines';
-      if (items.isEmpty)
+      final activities = (await ActivityLog.day(date))
+          .where((a) => member != Member.coach || _fitness.hasMatch(a.title));
+      if (items.isEmpty && activities.isEmpty)
         return say('No $label for ${DateFormat.MMMd().format(date)}.');
       return say(
         [
           '${DateFormat.MMMd().format(date)} · $label',
+          if (activities.isNotEmpty) ...[
+            'Logged',
+            for (final a in activities) a.label,
+            if (items.isNotEmpty) 'Planned',
+          ],
           for (final item in items)
             '${DateFormat.jm().format(item.slot.start)}  ${item.title}${item.outcome != null
                 ? ' · ${item.outcome}'
@@ -226,6 +235,7 @@ class CrewStore {
       targets.add(filter);
     }
     final command = text.replaceAll(_mention, '').trim();
+    final activity = ActivityCommand.parse(command);
     if (targets.isEmpty) {
       final lower = command.toLowerCase();
       final primary = lower.startsWith('table ')
@@ -234,7 +244,7 @@ class CrewStore {
           ? Member.finance
           : Member.scheduler;
       if (modes[primary] == CrewMode.active) targets.add(primary);
-      if (_fitness.hasMatch(command) && modes[Member.coach] == CrewMode.active)
+      if (activity == null && _fitness.hasMatch(command) && modes[Member.coach] == CrewMode.active)
         targets.add(Member.coach);
     }
     if (targets.isEmpty || targets.any((m) => modes[m] == CrewMode.paused)) {
@@ -243,6 +253,18 @@ class CrewStore {
       );
     }
     final now = DateTime.now();
+    if (activity != null && targets.length == 1 &&
+        (targets.single == Member.scheduler || targets.single == Member.coach)) {
+      final member = targets.single;
+      final db = await _db.database;
+      final reply = await db.transaction((tx) async {
+        final response = await ActivityLog.apply(tx, activity, now);
+        await _append(tx, null, text, targets);
+        await _append(tx, member, response.text, targets, offer: response.offer);
+        return response.text;
+      });
+      return ['${member.label}. $reply'];
+    }
     final both =
         targets.contains(Member.scheduler) && targets.contains(Member.coach);
     final replies = <_Reply>[];
@@ -257,6 +279,53 @@ class CrewStore {
       }
     });
     return [for (final r in replies) '${r.author.label}. ${r.body}'];
+  }
+
+  Future<Activity?> timer() async => ActivityLog.current(await _db.database);
+
+  Future<Activity> offered(MessageRow row) async {
+    final db = await _db.database;
+    final id = (row['draft'] as String).substring('activity:'.length);
+    final rows = await db.query('activities', where: 'id = ?', whereArgs: [id]);
+    if (rows.isEmpty) throw const FormatException('This log is no longer available.');
+    return Activity.read(rows.single);
+  }
+
+  Future<String> repeatActivity(MessageRow row, Activity item, String choice, {
+    required int minute, required int duration, Set<int> weekdays = const {},
+  }) async {
+    final db = await _db.database;
+    return db.transaction((tx) async {
+      final now = DateTime.now();
+      final skip = choice == 'later' || choice == 'never';
+      var label = choice == 'never' ? 'Won’t ask again.' : 'Just logged.';
+      if (!skip) {
+        if (minute < 0 || duration <= 0 || minute + duration > 1440) {
+          throw const FormatException('Choose a time and duration that fit within one day.');
+        }
+        final times = weekdays.toList()..sort();
+        final cadence = times.isEmpty ? Cadence.values.byName(choice) : Cadence.weekly;
+        for (final weekday in times.isEmpty ? [0] : times) {
+          var date = DateTime(now.year, now.month, now.day + 1);
+          while ((weekday != 0 && date.weekday != weekday) ||
+              (cadence == Cadence.weekdays && date.weekday > 5)) {
+            date = DateTime(date.year, date.month, date.day + 1);
+          }
+          await _routines.writeIn(tx, CalendarRoutine('', item.title, date, cadence, minute, duration));
+        }
+        final names = times.map((day) => DateFormat.E().format(DateTime(2024, 1, day))).join(', ');
+        final time = DateFormat.jm().format(DateTime(2024, 1, 1, 0, minute));
+        label = 'Scheduled ${times.isEmpty ? choice : names} at $time.';
+      }
+      final changed = await tx.update('crew_messages', {'decision': label},
+          where: 'id = ? AND draft = ? AND decision IS NULL',
+          whereArgs: [row['id'], 'activity:${item.id}']);
+      if (changed != 1) throw const FormatException('Already handled.');
+      await tx.insert('app_settings', {
+        'key': 'repeat:${item.key}', 'value': skip ? choice : 'scheduled',
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      return label;
+    });
   }
 
   Future<void> decide(MessageRow row, bool save) async {

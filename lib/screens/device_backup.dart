@@ -55,7 +55,7 @@ class _DeviceBackupState extends State<DeviceBackup> {
             content: Text(
               'Backup from ${date.toString().split(".").first}\n'
               '${data["app_settings"].length} settings, ${data["tasks"].length} tasks, '
-              '${data["crew_messages"].length} chat messages.\n\n'
+              '${data["activities"].length} activities, ${data["crew_messages"].length} chat messages.\n\n'
               'This replaces all saved data, including routines and history. '
               'Changes since this backup will be lost. Only restore your own files.',
             ),
