@@ -47,6 +47,7 @@ class _CrewChatState extends State<CrewChat> {
 
   @override
   void dispose() {
+    if (_readAloud) _stopSpeech();
     input.dispose();
     focus.dispose();
     scroll.dispose();
@@ -100,10 +101,50 @@ class _CrewChatState extends State<CrewChat> {
   }
 
   static const _voice = MethodChannel('crows_nest/voice');
+  bool _readAloud = false;
+
+  Future<void> _stopSpeech() async {
+    try {
+      await _voice.invokeMethod<void>('stop');
+    } on PlatformException {
+      // Stopping is best effort during activity teardown.
+    } on MissingPluginException {
+      // The activity has already detached.
+    }
+  }
+
+  Future<void> _speak(String text) async {
+    if (!mounted || !_readAloud || ModalRoute.of(context)?.isCurrent != true ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+    try {
+      await _voice.invokeMethod<void>('speak', text);
+    } on PlatformException catch (error) {
+      if (!mounted) return;
+      setState(() => _readAloud = false);
+      notice(error.code == 'voice'
+          ? 'Install an offline English voice in Android text-to-speech settings.'
+          : 'Speech unavailable. Check Android text-to-speech settings.');
+    } on MissingPluginException {
+      if (!mounted) return;
+      setState(() => _readAloud = false);
+      notice('Speech is unavailable on this device.');
+    }
+  }
+
+  void _toggleSpeech() {
+    setState(() => _readAloud = !_readAloud);
+    if (_readAloud) {
+      _speak('I will read new Crew replies aloud.');
+    } else {
+      _stopSpeech();
+    }
+  }
+
   bool _voiceAccepted = false;
 
   Future<void> dictate() async {
     if (busy || failed) return;
+    if (_readAloud) _stopSpeech();
     if (!_voiceAccepted) {
       final accepted = await showDialog<bool>(
         context: context,
@@ -167,11 +208,12 @@ class _CrewChatState extends State<CrewChat> {
     if (text.isEmpty || busy) return;
     setState(() => busy = true);
     try {
-      await store.send(text, filter, modes);
+      final replies = await store.send(text, filter, modes);
       if (!mounted) return;
       input.clear();
       drafts.remove(filter);
       await load();
+      if (mounted && replies.isNotEmpty) _speak(replies.join('\n'));
     } on FormatException catch (e) {
       notice(e.message);
     } catch (_) {
@@ -187,6 +229,7 @@ class _CrewChatState extends State<CrewChat> {
     try {
       await store.decide(row, save);
       if (!mounted) return;
+      _speak(save ? 'Saved to calendar.' : 'Cancelled.');
       setState(() {
         final i = messages.indexOf(row);
         messages[i] = {
@@ -523,14 +566,20 @@ class _CrewChatState extends State<CrewChat> {
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
         actions: [
+          if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+            IconButton(
+              tooltip: _readAloud ? 'Mute Crew' : 'Read new replies aloud',
+              onPressed: _toggleSpeech,
+              icon: Icon(_readAloud ? Icons.volume_up_rounded : Icons.volume_off_outlined),
+            ),
           IconButton(
             tooltip: 'Calendar',
-            onPressed: () => context.push('/calendar'),
+            onPressed: () { if (_readAloud) _stopSpeech(); context.push('/calendar'); },
             icon: const Icon(Icons.calendar_month_outlined),
           ),
           IconButton(
             tooltip: 'Timeline',
-            onPressed: () => context.push('/timeline'),
+            onPressed: () { if (_readAloud) _stopSpeech(); context.push('/timeline'); },
             icon: const Icon(Icons.view_timeline_outlined),
           ),
           IconButton(

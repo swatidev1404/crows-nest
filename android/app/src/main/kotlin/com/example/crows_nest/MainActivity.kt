@@ -9,6 +9,13 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private val speaker by lazy { CrewSpeaker(applicationContext) }
+
+    override fun onPause() {
+        speaker.stop()
+        super.onPause()
+    }
+
     private val voiceRequest = 4812
     private var pending: MethodChannel.Result? = null
 
@@ -17,6 +24,11 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "crows_nest/voice")
             .setMethodCallHandler { call, result ->
                 when {
+                    call.method == "stop" -> {
+                        speaker.stop()
+                        result.success(null)
+                    }
+                    call.method == "speak" -> speaker.speak(call.arguments as? String ?: "", result)
                     call.method != "dictate" -> result.notImplemented()
                     pending != null -> result.error("busy", "Already listening", null)
                     else -> dictate(result)
@@ -61,6 +73,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        speaker.close()
         pending?.success(null)
         pending = null
         super.cleanUpFlutterEngine(flutterEngine)

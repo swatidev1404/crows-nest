@@ -198,7 +198,7 @@ class CrewStore {
   }
 
   /// Explicit mentions take precedence over automatic routing in All.
-  Future<void> send(
+  Future<List<String>> send(
     String text,
     Member? filter,
     Map<Member, CrewMode> modes,
@@ -247,6 +247,7 @@ class CrewStore {
         await _append(tx, r.author, r.body, {r.author}, draft: r.draft);
       }
     });
+    return [for (final r in replies) '${r.author.label}. ${r.body}'];
   }
 
   Future<void> decide(MessageRow row, bool save) async {
