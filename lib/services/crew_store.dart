@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:intl/intl.dart';
 import 'package:sqflite/sqflite.dart';
 
+import 'crew_language.dart';
 import 'database_service.dart';
 import 'routine_store.dart';
 
@@ -13,7 +14,7 @@ enum CrewMode { active, mentionsOnly, paused, removed }
 extension MemberDetails on Member {
   String get label => name[0].toUpperCase() + name.substring(1);
   String get example => switch (this) {
-    Member.scheduler => 'Schedule reading daily at 8 pm for 20 min',
+    Member.scheduler => 'Remind me to read every day at 8 pm for 20 minutes',
     Member.coach => 'Schedule walking weekdays at 7 am for 30 min',
     Member.tutor => 'Table of 17',
     Member.finance => 'Total 125 + 80 + 40',
@@ -95,46 +96,6 @@ class CrewStore {
     r'\b(workouts?|exercise|gym|walk|walking|run|running|yoga)\b',
     caseSensitive: false,
   );
-  static final _schedule = RegExp(
-    r'^(?:schedule|add)\s+(.+?)\s+(today|tomorrow|daily|weekdays|weekly|fortnightly|monthly|yearly)\s+at\s+(\d{1,2})(?::([0-5]\d))?\s*(am|pm)?(?:\s+for\s+(\d{1,4})\s*(?:min|mins|minutes?))?[.!]?$',
-    caseSensitive: false,
-  );
-
-  CalendarRoutine? _parse(String input, DateTime now) {
-    final match = _schedule.firstMatch(input);
-    if (match == null) return null;
-    var hour = int.parse(match[3]!);
-    final suffix = match[5]?.toLowerCase();
-    if (suffix != null) {
-      if (hour < 1 || hour > 12) return null;
-      hour = hour % 12 + (suffix == 'pm' ? 12 : 0);
-    }
-    final minute = hour * 60 + int.parse(match[4] ?? '0');
-    final duration = int.parse(match[6] ?? '30');
-    if (duration < 1 || minute + duration > 1440) return null;
-    final when = match[2]!.toLowerCase();
-    final cadence = ['today', 'tomorrow'].contains(when)
-        ? Cadence.once
-        : Cadence.values.byName(when);
-    var date = DateTime(
-      now.year,
-      now.month,
-      now.day + (when == 'tomorrow' ? 1 : 0),
-    );
-    if (cadence == Cadence.weekdays) {
-      while (date.weekday > 5) {
-        date = DateTime(date.year, date.month, date.day + 1);
-      }
-    }
-    return CalendarRoutine(
-      '',
-      match[1]!.trim(),
-      date,
-      cadence,
-      minute,
-      duration,
-    );
-  }
 
   Future<_Reply> _reply(
     Member member,
@@ -169,14 +130,15 @@ class CrewStore {
           );
       return say('Total ₹${(paise / 100).toStringAsFixed(2)}');
     }
-    if (['today', 'tomorrow', 'yesterday', 'my day'].contains(lower)) {
+    final agenda = CrewLanguage.agenda(command);
+    if (agenda != null) {
       final date = DateTime(
         now.year,
         now.month,
         now.day +
-            (lower == 'tomorrow'
+            (agenda == 'tomorrow'
                 ? 1
-                : lower == 'yesterday'
+                : agenda == 'yesterday'
                 ? -1
                 : 0),
       );
@@ -197,10 +159,10 @@ class CrewStore {
         ].join('\n'),
       );
     }
-    final draft = _parse(command, now);
+    final draft = CrewLanguage.parse(command, now);
     if (draft == null)
       return say(
-        'Try “${member.example}” or ask for today, tomorrow or yesterday.',
+        'Please give one task, day and time. Try “${member.example}” or “What do I have tomorrow?”',
       );
     if (coordinated && member == Member.coach) {
       if (!_fitness.hasMatch(draft.title)) {
