@@ -1,0 +1,78 @@
+name: Android preview
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/android-preview.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter test --reporter expanded
+      - name: Build isolated Lab APK
+        run: |
+          flutter build apk --release --flavor lab --build-number="$GITHUB_RUN_NUMBER"
+          mkdir dist
+          cp build/app/outputs/flutter-apk/app-lab-release.apk dist/CrowsNest-Lab.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lab-build
+          path: dist/CrowsNest-Lab.apk
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: lab-build
+          path: dist
+      - name: Check APK and create checksum
+        working-directory: dist
+        run: |
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$tools/apksigner" verify --print-certs CrowsNest-Lab.apk
+          "$tools/aapt" dump badging CrowsNest-Lab.apk > "$RUNNER_TEMP/package.txt"
+          grep -F "package: name='com.example.crows_nest.lab'" "$RUNNER_TEMP/package.txt"
+          sha256sum CrowsNest-Lab.apk > CrowsNest-Lab.apk.sha256
+      - name: Publish installable Android preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          **Android test build** — download **CrowsNest-Lab.apk** under Assets on your phone. The source archives are for developers.
+
+          This preview uses a temporary build-runner signing key. A later build may require uninstalling Lab, which deletes its local data. Save a backup from Settings before uninstalling. Keep the backup private. Use test data only.
+
+          Lab installs separately from the Personal and Kids editions. Physical-device testing is still pending.
+          NOTES
+          gh release create "lab-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
+            dist/CrowsNest-Lab.apk dist/CrowsNest-Lab.apk.sha256 \
+            --target "$GITHUB_SHA" --prerelease \
+            --title "Crows Nest Lab · Android preview $GITHUB_RUN_NUMBER" \
+            --notes-file "$RUNNER_TEMP/notes.md"
