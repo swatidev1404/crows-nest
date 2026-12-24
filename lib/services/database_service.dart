@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart';
 import 'package:crows_nest/models/block.dart';
@@ -456,45 +457,83 @@ class DatabaseService {
     );
   }
 
-  // Complete JSON Data Export
+  static const backupTables = [
+    'blocks', 'tasks', 'execution_sessions', 'weather_tags', 'day_weather',
+    'block_blueprints', 'task_blueprints', 'journal_notes', 'routine_versions',
+    'routine_results', 'crew_messages', 'crew_links', 'app_settings',
+  ];
+
   Future<Map<String, dynamic>> exportAllDataAsJson() async {
     final db = await database;
-    await db.execute('CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
-    
-    final blocks = await db.query('blocks');
-    final tasks = await db.query('tasks');
-    final executionSessions = await db.query('execution_sessions');
-    final weatherTags = await db.query('weather_tags');
-    final dayWeather = await db.query('day_weather');
-    final blockBlueprints = await db.query('block_blueprints');
-    final taskBlueprints = await db.query('task_blueprints');
-    final journalNotes = await db.query('journal_notes');
-    final appSettings = await db.query('app_settings');
-    final chat = await db.transaction((txn) async => (
-      messages: await txn.query('crew_messages', orderBy: 'id'),
-      links: await txn.query('crew_links'),
-    ));
+    return db.transaction<Map<String, dynamic>>((txn) async {
+      await txn.execute('CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+      final data = <String, dynamic>{};
+      for (final table in backupTables) {
+        data[table] = await txn.query(table, orderBy: table == 'crew_messages' ? 'id' : null);
+      }
+      return {
+        'app': 'crows_nest',
+        'version': 3,
+        'exported_at': DateTime.now().toIso8601String(),
+        'data': data,
+      };
+    });
+  }
 
-    return {
-      'app': 'crows_nest',
-      'version': 3,
-      'exported_at': DateTime.now().toIso8601String(),
-      'data': {
-        'blocks': blocks,
-        'tasks': tasks,
-        'execution_sessions': executionSessions,
-        'weather_tags': weatherTags,
-        'day_weather': dayWeather,
-        'block_blueprints': blockBlueprints,
-        'task_blueprints': taskBlueprints,
-        'journal_notes': journalNotes,
-        'routine_versions': await db.query('routine_versions'),
-        'routine_results': await db.query('routine_results'),
-        'crew_messages': chat.messages,
-        'crew_links': chat.links,
-        'app_settings': appSettings,
-      },
-    };
+  static Map<String, dynamic> checkedBackup(Object? input) {
+    const invalid = FormatException('Incomplete or incompatible Crew backup.');
+    if (input is! Map<String, dynamic> || input['app'] != 'crows_nest' ||
+        input['version'] != 3 || DateTime.tryParse('${input['exported_at']}') == null) {
+      throw invalid;
+    }
+    final data = input['data'];
+    if (data is! Map<String, dynamic> || data.length != backupTables.length) throw invalid;
+    var count = 0;
+    for (final table in backupTables) {
+      final rows = data[table];
+      if (rows is! List) throw invalid;
+      for (final row in rows) {
+        if (row is! Map<String, dynamic> || row.isEmpty ||
+            row.values.any((v) => v != null && v is! num && v is! String)) throw invalid;
+        count++;
+      }
+    }
+    if (count == 0) throw invalid;
+    for (final setting in data['app_settings'] as List) {
+      if (setting['key'] is! String || setting['value'] is! String) throw invalid;
+      if (setting['key'] == 'crew.modes') {
+        final modes = jsonDecode(setting['value'] as String);
+        if (modes is! Map || modes.values.any((v) =>
+            !const ['active', 'mentionsOnly', 'paused', 'removed'].contains(v))) throw invalid;
+      }
+    }
+    return data;
+  }
+
+  // Restore a complete file atomically. Preserve primary keys and chat links.
+  Future<void> restoreBackup(Map<String, dynamic> input) async {
+    final data = checkedBackup(input);
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.execute('CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+      for (final table in backupTables.reversed) {
+        await txn.delete(table);
+      }
+      for (final table in backupTables) {
+        final schema = await txn.rawQuery('PRAGMA table_info($table)');
+        final columns = schema.map((c) => c['name'] as String).toSet();
+        for (final row in data[table] as List) {
+          final record = row as Map<String, dynamic>;
+          if (record.length != columns.length || !columns.containsAll(record.keys)) {
+            throw const FormatException('Backup columns do not match this build.');
+          }
+          await txn.insert(table, record, conflictAlgorithm: ConflictAlgorithm.abort);
+        }
+      }
+      if ((await txn.rawQuery('PRAGMA foreign_key_check')).isNotEmpty) {
+        throw const FormatException('Broken references in backup.');
+      }
+    });
   }
 
   // Complete JSON Data Import
@@ -506,6 +545,9 @@ class DatabaseService {
         ? jsonMap['data'] as Map<String, dynamic>
         : jsonMap;
 
+    if (!backupTables.any((table) => data[table] is List && (data[table] as List).isNotEmpty)) {
+      throw const FormatException('No backup records found.');
+    }
     final summary = <String, int>{
       'blocks': 0,
       'tasks': 0,
@@ -524,20 +566,20 @@ class DatabaseService {
 
     await db.transaction((txn) async {
       if (replaceExisting) {
-        await txn.delete('blocks');
-        await txn.delete('tasks');
-        await txn.delete('execution_sessions');
-        await txn.delete('weather_tags');
-        await txn.delete('day_weather');
-        await txn.delete('block_blueprints');
-        await txn.delete('task_blueprints');
+        if (data['blocks'] is List) await txn.delete('blocks');
+        if (data['tasks'] is List) await txn.delete('tasks');
+        if (data['execution_sessions'] is List) await txn.delete('execution_sessions');
+        if (data['weather_tags'] is List) await txn.delete('weather_tags');
+        if (data['day_weather'] is List) await txn.delete('day_weather');
+        if (data['block_blueprints'] is List) await txn.delete('block_blueprints');
+        if (data['task_blueprints'] is List) await txn.delete('task_blueprints');
         if (data['routine_versions'] is List) await txn.delete('routine_versions');
         if (data['routine_results'] is List) await txn.delete('routine_results');
         if (data['crew_messages'] is List && data['crew_links'] is List) {
           await txn.delete('crew_links');
           await txn.delete('crew_messages');
         }
-        await txn.delete('journal_notes');
+        if (data['journal_notes'] is List) await txn.delete('journal_notes');
       }
 
       Future<int> insertRows(String table, dynamic rows) async {

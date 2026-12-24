@@ -269,6 +269,14 @@ class CalendarProvider extends ChangeNotifier {
     await _loadAllData();
   }
 
+  int _restoreGeneration = 0;
+  int get restoreGeneration => _restoreGeneration;
+
+  Future<void> reloadAfterRestore() async {
+    _restoreGeneration++;
+    await _loadAllData();
+  }
+
   // Backup & Restore
   Future<String> exportDataJsonString() async {
     final map = await _db.exportAllDataAsJson();

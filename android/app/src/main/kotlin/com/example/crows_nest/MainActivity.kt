@@ -9,6 +9,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private val backups by lazy { BackupFiles(this) }
     private val speaker by lazy { CrewSpeaker(applicationContext) }
 
     override fun onPause() {
@@ -21,6 +22,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        backups.attach(MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "crows_nest/backup"))
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "crows_nest/voice")
             .setMethodCallHandler { call, result ->
                 when {
@@ -57,6 +59,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (backups.handle(requestCode, resultCode, data)) return
         if (requestCode != voiceRequest) {
             super.onActivityResult(requestCode, resultCode, data)
             return
@@ -73,6 +76,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        backups.finish(null)
         speaker.close()
         pending?.success(null)
         pending = null

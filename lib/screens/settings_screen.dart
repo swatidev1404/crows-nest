@@ -1,3 +1,4 @@
+import 'device_backup.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:crows_nest/providers/calendar_provider.dart';
@@ -273,7 +274,7 @@ class SettingsScreen extends StatelessWidget {
                 children: [
                   Icon(Icons.storage_rounded, color: colorScheme.primary, size: 22),
                   const SizedBox(width: 8),
-                  Text('Captain\'s Logbook & Data', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
+                  Text('Backup & restore', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
                 ],
               ),
               const SizedBox(height: 8),
@@ -284,10 +285,11 @@ class SettingsScreen extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text(
-                        'Export or restore all time blocks, tasks, weather logs, blueprints, and notes in JSON format.',
+                        'Back up settings, chats, schedules, tasks, history and notes before updating.',
                         style: TextStyle(fontSize: 13, height: 1.35),
                       ),
                       const SizedBox(height: 14),
+                      const DeviceBackup(),
                       Row(
                         children: [
                           Expanded(
@@ -299,7 +301,7 @@ class SettingsScreen extends StatelessWidget {
                                 );
                               },
                               icon: const Icon(Icons.import_export_rounded),
-                              label: const Text('Export / Import JSON'),
+                              label: const Text('Clipboard export / import'),
                             ),
                           ),
                         ],

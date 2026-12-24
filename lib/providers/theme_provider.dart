@@ -131,6 +131,12 @@ class ThemeProvider extends ChangeNotifier {
     }
   }
 
+  Future<void> reloadAfterRestore() async {
+    _currentThemeMode = AppThemeMode.oceanicDark;
+    await _loadSavedTheme();
+    notifyListeners();
+  }
+
   Future<void> _loadSavedTheme() async {
     try {
       final savedTheme = await _db.getSetting('app_theme');

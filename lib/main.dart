@@ -33,7 +33,13 @@ final GoRouter _router = GoRouter(
   navigatorKey: _rootNavigatorKey,
   initialLocation: '/',
   routes: [
-    GoRoute(path: '/', builder: (context, state) => const CrewChat()),
+    GoRoute(
+      path: '/',
+      builder: (context, state) => Selector<CalendarProvider, int>(
+        selector: (_, calendar) => calendar.restoreGeneration,
+        builder: (_, generation, child) => CrewChat(key: ValueKey(generation)),
+      ),
+    ),
     ShellRoute(
       navigatorKey: _shellNavigatorKey,
       builder: (context, state, child) {
