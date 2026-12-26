@@ -10,21 +10,6 @@ import '../services/activity_log.dart';
 import '../services/crew_language.dart';
 import '../services/crew_store.dart';
 
-extension _Appearance on Member {
-  IconData get icon => switch (this) {
-    Member.scheduler => Icons.event_note_rounded,
-    Member.coach => Icons.directions_run_rounded,
-    Member.tutor => Icons.school_outlined,
-    Member.finance => Icons.account_balance_wallet_outlined,
-  };
-  Color get tint => switch (this) {
-    Member.scheduler => const Color(0xff2855a3),
-    Member.coach => const Color(0xff087562),
-    Member.tutor => const Color(0xff744593),
-    Member.finance => const Color(0xff9c441c),
-  };
-}
-
 class CrewChat extends StatefulWidget {
   const CrewChat({super.key});
   @override
@@ -37,9 +22,6 @@ class _CrewChatState extends State<CrewChat> {
   final focus = FocusNode();
   final scroll = ScrollController();
   final messages = <MessageRow>[];
-  final drafts = <Member?, String>{};
-  Map<Member, CrewMode> modes = {};
-  Member? filter;
   bool busy = false, failed = false, more = false;
   int generation = 0;
 
@@ -72,16 +54,13 @@ class _CrewChatState extends State<CrewChat> {
       failed = false;
     });
     try {
-      final settings = modes.isEmpty ? await store.modes() : modes;
       final timer = await store.timer();
       final rows = await store.page(
-        filter,
         before: older ? messages.last['id'] as int : null,
       );
       if (!mounted || token != generation) return;
       setState(() {
         active = timer;
-        modes = settings;
         if (!older) messages.clear();
         messages.addAll(rows);
         more = rows.length == CrewStore.pageSize;
@@ -92,18 +71,6 @@ class _CrewChatState extends State<CrewChat> {
     } finally {
       if (mounted && token == generation) setState(() => busy = false);
     }
-  }
-
-  void select(Member? next) {
-    if (busy || filter == next) return;
-    drafts[filter] = input.text;
-    input.text = drafts[next] ?? '';
-    setState(() {
-      filter = next;
-      messages.clear();
-      more = false;
-    });
-    load();
   }
 
   static const _voice = MethodChannel('crows_nest/voice');
@@ -140,7 +107,7 @@ class _CrewChatState extends State<CrewChat> {
   void _toggleSpeech() {
     setState(() => _readAloud = !_readAloud);
     if (_readAloud) {
-      _speak('I will read new Crew replies aloud.');
+      _speak('I’ll read my replies aloud.');
     } else {
       _stopSpeech();
     }
@@ -336,24 +303,19 @@ class _CrewChatState extends State<CrewChat> {
     if (choice != null && messages.isNotEmpty) {
       final latest = messages.first;
       if (latest['decision'] == null && '${latest['draft']}'.startsWith('activity:')) {
-        final owner = Member.values.byName(latest['sender'] as String);
-        if (modes[owner] != CrewMode.paused && modes[owner] != CrewMode.removed) {
-          await chooseRepeat(latest, choice);
-          if (mounted && messages.isNotEmpty && messages.first['decision'] != null) {
-            input.clear();
-            drafts.remove(filter);
-          }
-          return;
+        await chooseRepeat(latest, choice);
+        if (mounted && messages.isNotEmpty && messages.first['decision'] != null) {
+          input.clear();
         }
+        return;
       }
     }
     setState(() => busy = true);
     try {
-      final replies = await store.send(text, filter, modes);
+      final reply = await store.send(text);
       if (!mounted) return;
       if (quick == null || consume) {
         input.clear();
-        drafts.remove(filter);
       }
       if (quick != null || text.contains('@') || ActivityCommand.parse(text) != null) {
         try {
@@ -364,7 +326,7 @@ class _CrewChatState extends State<CrewChat> {
         if (!mounted) return;
       }
       await load();
-      if (mounted && replies.isNotEmpty) _speak(replies.join('\n'));
+      if (mounted) _speak(reply);
     } on FormatException catch (e) {
       notice(e.message);
     } catch (_) {
@@ -397,152 +359,11 @@ class _CrewChatState extends State<CrewChat> {
     }
   }
 
-  Future<void> manage() async {
-    final values = Map<Member, CrewMode>.of(modes);
-    final apply = await showModalBottomSheet<bool>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, redraw) => SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text('Manage crew', style: Theme.of(ctx).textTheme.titleLarge),
-                const SizedBox(height: 8),
-                const Text(
-                  'Muted members reply only when selected or mentioned. Removing a member hides their icon and keeps past messages. Choose Active to add them back.',
-                ),
-                for (final m in Member.values)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: avatar(m),
-                    title: Text(m.label),
-                    subtitle: m == Member.scheduler ? const Text('Scheduler') : null,
-                    trailing: DropdownButton<CrewMode>(
-                      value: values[m],
-                      items: [
-                        for (final v in CrewMode.values)
-                          DropdownMenuItem(
-                            value: v,
-                            child: Text(switch (v) {
-                              CrewMode.active => 'Active',
-                              CrewMode.mentionsOnly => 'Muted',
-                              CrewMode.paused => 'Paused',
-                              CrewMode.removed => 'Removed',
-                            }),
-                          ),
-                      ],
-                      onChanged: (v) {
-                        if (v != null) redraw(() => values[m] = v);
-                      },
-                    ),
-                  ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(ctx, true),
-                  child: const Text('Save'),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-    if (!mounted || apply != true) return;
-    setState(() => busy = true);
-    try {
-      await store.update(values);
-      if (!mounted) return;
-      setState(() {
-        modes = values;
-        busy = false;
-      });
-      if (values[filter] == CrewMode.removed) select(null);
-    } catch (_) {
-      if (mounted) setState(() => busy = false);
-      notice('Could not save crew preferences.');
-    }
-  }
-
-  Widget avatar(Member m, {double radius = 17}) => CircleAvatar(
+  Widget avatar({double radius = 17}) => CircleAvatar(
     radius: radius,
-    backgroundColor: m.tint,
-    foregroundColor: Colors.white,
-    foregroundImage: m == Member.scheduler
-        ? const AssetImage('assets/images/captain_redscarf.webp')
-        : null,
-    child: Icon(m.icon, size: radius * 1.2),
+    backgroundColor: const Color(0xffffe4ab),
+    foregroundImage: const AssetImage('assets/images/captain_redscarf.webp'),
   );
-
-  Widget people() {
-    final colors = Theme.of(context).colorScheme;
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      child: Row(
-        children: [
-          for (final m in <Member?>[
-            null,
-            ...Member.values.where((v) => modes[v] != CrewMode.removed),
-          ])
-            Padding(
-              padding: const EdgeInsets.only(right: 9),
-              child: Semantics(
-                selected: filter == m,
-                button: true,
-                child: Material(
-                  color: filter == m
-                      ? colors.secondaryContainer
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(18),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(18),
-                    onTap: () => select(m),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 11,
-                        vertical: 8,
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (m == null)
-                            CircleAvatar(
-                              radius: 17,
-                              backgroundColor: colors.primary,
-                              foregroundColor: colors.onPrimary,
-                              child: const Icon(Icons.groups_rounded),
-                            )
-                          else
-                            avatar(m),
-                          const SizedBox(height: 5),
-                          Text(
-                            m?.handle ?? 'All',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: filter == m
-                                  ? colors.onSecondaryContainer
-                                  : colors.onSurface,
-                              fontWeight: filter == m
-                                  ? FontWeight.bold
-                                  : FontWeight.normal,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
 
   void example(String text) {
     if (busy) return;
@@ -555,57 +376,40 @@ class _CrewChatState extends State<CrewChat> {
 
   Widget welcome() {
     final theme = Theme.of(context);
-    final captain = filter == Member.scheduler && modes[Member.scheduler] != CrewMode.paused ||
-        filter == null && modes[Member.scheduler] == CrewMode.active;
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
+            avatar(radius: 44),
+            const SizedBox(height: 16),
             Text(
-              captain
-                  ? 'What are we doing now?'
-                  : filter == null ? 'Your crew is here' : 'With ${filter!.label}',
+              'What are we doing now?',
+              textAlign: TextAlign.center,
               style: theme.textTheme.headlineSmall?.copyWith(
                 fontWeight: FontWeight.bold,
               ),
             ),
             const SizedBox(height: 10),
-            Text(
-              captain
-                  ? 'Start small, skipper. Tell me what you just did, or start a timer.'
-                  : filter == null
-                  ? 'Tap a member to see your messages together. Choose All to return to the group.'
-                  : 'Only your exchanges with ${filter!.label} appear here. Choose All to see the group.',
+            const Text(
+              'Tell me what you just did, or start a timer.',
+              textAlign: TextAlign.center,
             ),
-            if (captain) ...[
-              const SizedBox(height: 12),
-              Wrap(spacing: 8, children: [
-                for (final phrase in ['Drank water', 'Took vitamin E', 'Starting my workout'])
+            const SizedBox(height: 16),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              children: [
+                for (final phrase in ['Drank water', 'Start reading', 'Spent an hour writing'])
                   ActionChip(label: Text(phrase), onPressed: () => example(phrase)),
-              ]),
-            ],
-            const SizedBox(height: 18),
-            for (final m in Member.values)
-              if ((filter == null || filter == m) &&
-                  modes[m] != CrewMode.removed &&
-                  modes[m] != CrewMode.paused)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: avatar(m),
-                  title: Text(m.example),
-                  trailing: const Icon(Icons.north_west_rounded, size: 17),
-                  onTap: () => example(
-                    filter == null && modes[m] == CrewMode.mentionsOnly
-                        ? '@${m.handle} ${m.example}'
-                        : m.example,
-                  ),
-                ),
+              ],
+            ),
             const SizedBox(height: 10),
             Text(
-              'Local commands only. Tap an example to edit it before sending.',
+              'Tap an example to edit it before sending.',
+              textAlign: TextAlign.center,
               style: theme.textTheme.bodySmall,
             ),
           ],
@@ -617,13 +421,8 @@ class _CrewChatState extends State<CrewChat> {
   Widget bubble(MessageRow row) {
     final colors = Theme.of(context).colorScheme;
     final mine = row['sender'] == 'me';
-    final member = mine ? null : Member.values.byName(row['sender'] as String);
     final time = DateTime.fromMillisecondsSinceEpoch(row['sent'] as int);
     final fg = mine ? colors.onPrimaryContainer : colors.onSurface;
-    final canAnswer =
-        member != null &&
-        modes[member] != CrewMode.removed &&
-        modes[member] != CrewMode.paused;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
       child: Row(
@@ -632,17 +431,7 @@ class _CrewChatState extends State<CrewChat> {
             ? MainAxisAlignment.end
             : MainAxisAlignment.start,
         children: [
-          if (member != null) ...[
-            IconButton(
-              tooltip: 'Filter by ${member.label}',
-              onPressed: modes[member] == CrewMode.removed
-                  ? null
-                  : () => select(member),
-              icon: avatar(member),
-              padding: EdgeInsets.zero,
-            ),
-            const SizedBox(width: 4),
-          ],
+          if (!mine) ...[avatar(), const SizedBox(width: 8)],
           Flexible(
             child: Container(
               constraints: const BoxConstraints(maxWidth: 510),
@@ -663,7 +452,7 @@ class _CrewChatState extends State<CrewChat> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    mine ? 'You · ${row["audience"]}' : member!.label,
+                    mine ? 'You' : captainName,
                     style: TextStyle(
                       fontWeight: FontWeight.bold,
                       fontSize: 12,
@@ -688,13 +477,13 @@ class _CrewChatState extends State<CrewChat> {
                         ),
                       )
                     else if ((row['draft'] as String).startsWith('activity:'))
-                      repeatChoices(row, !busy && canAnswer)
+                      repeatChoices(row, !busy)
                     else
                       Wrap(
                         spacing: 6,
                         children: [
                           FilledButton.tonal(
-                            onPressed: busy || !canAnswer
+                            onPressed: busy
                                 ? null
                                 : () => decide(row, true),
                             child: const Text('Confirm'),
@@ -727,18 +516,19 @@ class _CrewChatState extends State<CrewChat> {
 
   @override
   Widget build(BuildContext context) {
-    final paused = modes[filter] == CrewMode.paused;
-    final locked = busy || failed || paused;
+    final locked = busy || failed;
     return Scaffold(
       appBar: AppBar(
         title: const Text(
-          'Crew',
-          style: TextStyle(fontWeight: FontWeight.bold),
+          captainName,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
         ),
         actions: [
           if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
             IconButton(
-              tooltip: _readAloud ? 'Mute Crew' : 'Read new replies aloud',
+              tooltip: _readAloud ? 'Mute replies' : 'Read new replies aloud',
               onPressed: _toggleSpeech,
               icon: Icon(_readAloud ? Icons.volume_up_rounded : Icons.volume_off_outlined),
             ),
@@ -752,11 +542,6 @@ class _CrewChatState extends State<CrewChat> {
             onPressed: () { if (_readAloud) _stopSpeech(); context.push('/timeline'); },
             icon: const Icon(Icons.view_timeline_outlined),
           ),
-          IconButton(
-            tooltip: 'Manage crew',
-            onPressed: busy || failed ? null : manage,
-            icon: const Icon(Icons.tune_rounded),
-          ),
         ],
       ),
       body: SafeArea(
@@ -766,10 +551,7 @@ class _CrewChatState extends State<CrewChat> {
             constraints: const BoxConstraints(maxWidth: 800),
             child: Column(
               children: [
-                people(),
-                if ((filter == null && modes[Member.scheduler] == CrewMode.active) ||
-                    filter == Member.scheduler || filter == Member.coach)
-                  activityControls(locked),
+                activityControls(locked),
                 if (busy)
                   const LinearProgressIndicator(minHeight: 2)
                 else
@@ -804,19 +586,11 @@ class _CrewChatState extends State<CrewChat> {
                                 ),
                         ),
                 ),
-                if (paused)
-                  TextButton(
-                    onPressed: manage,
-                    child: const Text('Paused · Manage crew'),
-                  )
-                else if (messages.isNotEmpty || filter == Member.scheduler || filter == null)
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     padding: const EdgeInsets.symmetric(horizontal: 14),
                     child: Row(
                       children: [
-                        if (filter == Member.scheduler || filter == Member.coach ||
-                            filter == null && modes[Member.scheduler] == CrewMode.active)
                           ValueListenableBuilder<TextEditingValue>(
                             valueListenable: input,
                             builder: (_, value, child) {
@@ -842,23 +616,9 @@ class _CrewChatState extends State<CrewChat> {
                               ]);
                             },
                           ),
-                        for (final text in [
-                          if (filter == null ||
-                              filter == Member.scheduler ||
-                              filter == Member.coach) ...[
-                            'Log …',
-                            'Start …',
-                            'Spent an hour …',
-                            'Today',
-                            'Tomorrow',
-                            'Yesterday',
-                          ],
-                          if (filter != null)
-                            filter!.example
-                          else ...[
-                            for (final m in Member.values)
-                              if (modes[m] == CrewMode.active) m.example,
-                          ],
+                        for (final text in const [
+                          'Log …', 'Start …', 'Today', 'Tomorrow', 'Yesterday',
+                          scheduleExample,
                         ])
                           Padding(
                             padding: const EdgeInsets.only(right: 8),
@@ -884,9 +644,7 @@ class _CrewChatState extends State<CrewChat> {
                           textInputAction: TextInputAction.send,
                           onSubmitted: (_) => send(),
                           decoration: InputDecoration(
-                            hintText: filter == null
-                                ? 'Message crew or @mention'
-                                : 'Message ${filter!.handle}',
+                            hintText: 'Message Redscarf',
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(24),
                             ),

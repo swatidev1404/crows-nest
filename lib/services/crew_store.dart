@@ -8,75 +8,40 @@ import 'crew_language.dart';
 import 'database_service.dart';
 import 'routine_store.dart';
 
-enum Member { scheduler, coach, tutor, finance }
-
-enum CrewMode { active, mentionsOnly, paused, removed }
-
-extension MemberDetails on Member {
-  String get label => this == Member.scheduler
-      ? 'Captain Redscarf'
-      : name[0].toUpperCase() + name.substring(1);
-  String get handle => this == Member.scheduler ? 'Redscarf' : label;
-  String get example => switch (this) {
-    Member.scheduler => 'Remind me to read every day at 8 pm for 20 minutes',
-    Member.coach => 'Schedule walking weekdays at 7 am for 30 min',
-    Member.tutor => 'Table of 17',
-    Member.finance => 'Total 125 + 80 + 40',
-  };
-}
+const captainName = 'Captain Redscarf';
+const scheduleExample = 'Remind me to read every day at 8 pm for 20 minutes';
 
 typedef MessageRow = Map<String, Object?>;
-typedef _Reply = ({Member author, String body, CalendarRoutine? draft});
+typedef _Reply = ({String body, CalendarRoutine? draft});
 
 class CrewStore {
   final _db = DatabaseService();
   final _routines = RoutineStore();
   static const pageSize = 40;
 
-  Future<Map<Member, CrewMode>> modes() async {
-    final saved = jsonDecode(await _db.getSetting('crew.modes') ?? '{}') as Map;
-    return {
-      for (final m in Member.values)
-        m: CrewMode.values.byName(saved[m.name] ?? 'active'),
-    };
-  }
-
-  Future<void> update(Map<Member, CrewMode> values) => _db.setSetting(
-    'crew.modes',
-    jsonEncode({for (final e in values.entries) e.key.name: e.value.name}),
-  );
-
-  Future<List<MessageRow>> page(Member? filter, {int? before}) async {
+  // Retain the existing channel ID so older backups still show the captain's chat.
+  Future<List<MessageRow>> page({int? before}) async {
     final db = await _db.database;
     final limit = before ?? 9007199254740991;
-    if (filter == null)
-      return db.query(
-        'crew_messages',
-        where: 'id < ?',
-        whereArgs: [limit],
-        orderBy: 'id DESC',
-        limit: pageSize,
-      );
     return db.rawQuery(
       '''SELECT m.* FROM crew_links l
        JOIN crew_messages m ON m.id=l.messageId
-       WHERE l.member=? AND l.messageId < ?
+       WHERE l.member=? AND l.messageId < ? AND m.sender IN ('me','scheduler')
        ORDER BY l.messageId DESC LIMIT ?''',
-      [filter.name, limit, pageSize],
+      ['scheduler', limit, pageSize],
     );
   }
 
   Future<void> _append(
     Transaction tx,
-    Member? sender,
-    String body,
-    Set<Member> audience, {
+    String body, {
+    bool mine = false,
     CalendarRoutine? draft,
     String? offer,
   }) async {
     final id = await tx.insert('crew_messages', {
-      'audience': audience.map((m) => m.label).join(', '),
-      'sender': sender?.name ?? 'me',
+      'audience': captainName,
+      'sender': mine ? 'me' : 'scheduler',
       'body': body,
       'sent': DateTime.now().millisecondsSinceEpoch,
       'draft': offer != null ? 'activity:$offer' : draft == null
@@ -90,9 +55,7 @@ class CrewStore {
               'duration': draft.duration,
             }),
     });
-    for (final m in audience) {
-      await tx.insert('crew_links', {'messageId': id, 'member': m.name});
-    }
+    await tx.insert('crew_links', {'messageId': id, 'member': 'scheduler'});
   }
 
   // Narrow grammar by design. Never send private messages to a remote model.
@@ -100,44 +63,9 @@ class CrewStore {
     r'@(captain\s+redscarf\b|\w+)',
     caseSensitive: false,
   );
-  static final _fitness = RegExp(
-    r'\b(workouts?|exercise|gym|walk|walking|run|running|yoga)\b',
-    caseSensitive: false,
-  );
 
-  Future<_Reply> _reply(
-    Member member,
-    String command,
-    DateTime now, {
-    required bool coordinated,
-  }) async {
-    _Reply say(String body, [CalendarRoutine? draft]) =>
-        (author: member, body: body, draft: draft);
-    final lower = command.toLowerCase();
-    if (member == Member.tutor) {
-      final m = RegExp(r'^table (?:of )?(\d{1,3})$').firstMatch(lower);
-      if (m == null)
-        return say('Try “${member.example}” for multiplication practice.');
-      final n = int.parse(m[1]!);
-      return say(
-        [for (int i = 1; i <= 10; i++) '$n × $i = ${n * i}'].join('\n'),
-      );
-    }
-    if (member == Member.finance) {
-      if (!RegExp(
-        r'^total\s+\d{1,9}(?:\.\d{1,2})?(?:\s*\+\s*\d{1,9}(?:\.\d{1,2})?)*$',
-      ).hasMatch(lower)) {
-        return say('I can add amounts in rupees. Try “${member.example}”.');
-      }
-      final paise = lower
-          .substring(5)
-          .split('+')
-          .fold<int>(
-            0,
-            (sum, v) => sum + (double.parse(v.trim()) * 100).round(),
-          );
-      return say('Total ₹${(paise / 100).toStringAsFixed(2)}');
-    }
+  Future<_Reply> _reply(String command, DateTime now) async {
+    _Reply say(String body, [CalendarRoutine? draft]) => (body: body, draft: draft);
     final agenda = CrewLanguage.agenda(command);
     if (agenda != null) {
       final date = DateTime(
@@ -150,11 +78,9 @@ class CrewStore {
                 ? -1
                 : 0),
       );
-      final items = (await _routines.load(date))
-          .where((r) => member != Member.coach || _fitness.hasMatch(r.title));
-      final label = member == Member.coach ? 'workouts' : 'routines';
-      final activities = (await ActivityLog.day(date))
-          .where((a) => member != Member.coach || _fitness.hasMatch(a.title));
+      final items = await _routines.load(date);
+      const label = 'routines';
+      final activities = await ActivityLog.day(date);
       if (items.isEmpty && activities.isEmpty)
         return say('No $label for ${DateFormat.MMMd().format(date)}.');
       return say(
@@ -177,18 +103,8 @@ class CrewStore {
     final draft = CrewLanguage.parse(command, now);
     if (draft == null)
       return say(
-        'Please give one task, day and time. Try “${member.example}” or “What do I have tomorrow?”',
+        'Try “Start reading”, “Log drink water” or “$scheduleExample”.',
       );
-    if (coordinated && member == Member.coach) {
-      if (!_fitness.hasMatch(draft.title)) {
-        return say(
-          'Captain Redscarf has the plan. I can also show your workouts for today.',
-        );
-      }
-      return say(
-        'I’ll include ${draft.title} in your workout list once you confirm it with Captain Redscarf.',
-      );
-    }
     final date = draft.effective;
     final start = DateTime(date.year, date.month, date.day, 0, draft.minute);
     final end = start.add(Duration(minutes: draft.duration));
@@ -206,79 +122,41 @@ class CrewStore {
     final detail = overlaps.isEmpty
         ? 'No overlap found on the first day.'
         : 'First day overlaps with ${overlaps.join(", ")}.';
-    final intro = member == Member.scheduler ? 'Ready for your approval, skipper.\n' : '';
+    const intro = 'Ready for your approval, skipper.\n';
     return say(
       '$intro${draft.title}\n${DateFormat.yMMMd().add_jm().format(start)} · ${draft.duration} min · ${draft.cadence.name}\n$detail',
       draft,
     );
   }
 
-  /// Explicit mentions take precedence over automatic routing in All.
-  Future<List<String>> send(
-    String text,
-    Member? filter,
-    Map<Member, CrewMode> modes,
-  ) async {
-    final targets = <Member>{};
+  static String commandFor(String text) {
     for (final mention in _mention.allMatches(text)) {
-      final name = mention[1]!.toLowerCase();
-      final m = name == 'redscarf' || name.startsWith('captain ')
-          ? Member.scheduler
-          : Member.values.where((e) => e.name == name).firstOrNull;
-      if (m == null || modes[m] == CrewMode.removed)
-        throw FormatException('Unknown crew member @$name.');
-      targets.add(m);
-    }
-    if (filter != null) {
-      if (targets.any((m) => m != filter))
-        throw const FormatException('Choose All to message other members.');
-      targets.add(filter);
-    }
-    final command = text.replaceAll(_mention, '').trim();
-    final activity = ActivityCommand.parse(command);
-    if (targets.isEmpty) {
-      final lower = command.toLowerCase();
-      final primary = lower.startsWith('table ')
-          ? Member.tutor
-          : lower.startsWith('total ')
-          ? Member.finance
-          : Member.scheduler;
-      if (modes[primary] == CrewMode.active) targets.add(primary);
-      if (activity == null && _fitness.hasMatch(command) && modes[Member.coach] == CrewMode.active)
-        targets.add(Member.coach);
-    }
-    if (targets.isEmpty || targets.any((m) => modes[m] == CrewMode.paused)) {
-      throw const FormatException(
-        'Select an active member or resume them in Manage crew.',
-      );
-    }
-    final now = DateTime.now();
-    if (activity != null && targets.length == 1 &&
-        (targets.single == Member.scheduler || targets.single == Member.coach)) {
-      final member = targets.single;
-      final db = await _db.database;
-      final reply = await db.transaction((tx) async {
-        final response = await ActivityLog.apply(tx, activity, now);
-        await _append(tx, null, text, targets);
-        await _append(tx, member, response.text, targets, offer: response.offer);
-        return response.text;
-      });
-      return ['${member.label}. $reply'];
-    }
-    final both =
-        targets.contains(Member.scheduler) && targets.contains(Member.coach);
-    final replies = <_Reply>[];
-    for (final member in targets) {
-      replies.add(await _reply(member, command, now, coordinated: both));
-    }
-    final db = await _db.database;
-    await db.transaction((tx) async {
-      await _append(tx, null, text, targets);
-      for (final r in replies) {
-        await _append(tx, r.author, r.body, {r.author}, draft: r.draft);
+      final name = mention[1]!.toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+      if (!const ['scheduler', 'redscarf', 'captain redscarf'].contains(name)) {
+        throw const FormatException('Just tell Captain Redscarf what you want to do.');
       }
+    }
+    return text.replaceAll(_mention, '').trim();
+  }
+
+  Future<String> send(String text) async {
+    final command = commandFor(text);
+    final activity = ActivityCommand.parse(command);
+    final now = DateTime.now();
+    final db = await _db.database;
+    // Query the agenda before opening the write transaction.
+    final plan = activity == null ? await _reply(command, now) : null;
+    return db.transaction((tx) async {
+      await _append(tx, text, mine: true);
+      if (activity != null) {
+        final response = await ActivityLog.apply(tx, activity, now);
+        await _append(tx, response.text, offer: response.offer);
+        return response.text;
+      }
+      final reply = plan!;
+      await _append(tx, reply.body, draft: reply.draft);
+      return reply.body;
     });
-    return [for (final r in replies) '${r.author.label}. ${r.body}'];
   }
 
   Future<Activity?> timer() async => ActivityLog.current(await _db.database);
