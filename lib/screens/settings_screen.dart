@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/theme_provider.dart';
 import 'device_backup.dart';
+import '../services/voice_cache.dart';
 import 'export_import_dialog.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -47,6 +48,7 @@ class SettingsScreen extends StatelessWidget {
             },
           ),
           const Divider(),
+          const _VoiceStorage(),
           const ExpansionTile(
             tilePadding: EdgeInsets.zero,
             title: Text('Day Context'),
@@ -72,4 +74,57 @@ class SettingsScreen extends StatelessWidget {
       ))),
     );
   }
+}
+
+class _VoiceStorage extends StatefulWidget {
+  const _VoiceStorage();
+  @override
+  State<_VoiceStorage> createState() => _VoiceStorageState();
+}
+
+class _VoiceStorageState extends State<_VoiceStorage> {
+  VoiceCache? cache;
+  bool busy = false;
+  String? error;
+  @override
+  void initState() {
+    super.initState();
+    change('load');
+  }
+
+  Future<void> change(String action) async {
+    if (busy) return;
+    setState(() { busy = true; error = null; });
+    try {
+      final storage = cache ??= await VoiceCache.open();
+      if (action == 'clear') storage.clear();
+      if (action == 'download') await storage.download();
+    } catch (_) {
+      error = 'Could not update recordings. Your built-in lines still work.';
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ExpansionTile(
+    tilePadding: EdgeInsets.zero,
+    title: const Text('Redscarf’s voice'),
+    subtitle: Text('8 built in · ${cache?.count ?? 0} downloaded · 30 MB limit'),
+    children: [
+      const Text('Redscarf uses recordings for common actions. Android reads other replies. '
+        'Optional lines come from GitHub. No chat content is sent. '
+        'Older, rarely used downloads are removed first when space runs low.'),
+      if (busy) const LinearProgressIndicator(),
+      if (error != null) Text(error!),
+      Wrap(children: [
+        if (cache?.count != VoiceCache.extras.length)
+          TextButton(onPressed: busy ? null : () => change('download'),
+            child: const Text('Download extra lines (24 KB)')),
+        if ((cache?.count ?? 0) > 0)
+          TextButton(onPressed: busy ? null : () => change('clear'),
+            child: Text('Clear downloads (${(cache!.bytes / 1000).ceil()} KB)')),
+      ]),
+    ],
+  );
 }

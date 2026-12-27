@@ -10,7 +10,7 @@ import '../services/activity_log.dart';
 import '../services/crew_language.dart';
 import '../services/crew_store.dart';
 import '../services/database_service.dart';
-import '../services/kitten_voice.dart';
+import '../services/redscarf_voice.dart';
 
 class CrewChat extends StatefulWidget {
   final CrewStore? store;
@@ -19,10 +19,15 @@ class CrewChat extends StatefulWidget {
   State<CrewChat> createState() => _CrewChatState();
 }
 
-class _CrewChatState extends State<CrewChat> {
+class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
+  int _speechToken = 0;
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed && _readAloud) _stopSpeech();
+  }
   late final store = widget.store ?? CrewStore();
   final input = TextEditingController();
-  final _kitten = KittenVoice();
+  final _recordings = RedscarfVoice();
   final focus = FocusNode();
   final scroll = ScrollController();
   final messages = <MessageRow>[];
@@ -32,13 +37,15 @@ class _CrewChatState extends State<CrewChat> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     load();
   }
 
   @override
   void dispose() {
     if (_readAloud) _stopSpeech();
-    _kitten.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    _recordings.dispose();
     input.dispose();
     focus.dispose();
     scroll.dispose();
@@ -108,7 +115,8 @@ class _CrewChatState extends State<CrewChat> {
   }
 
   Future<void> _stopSpeech() async {
-    await _kitten.stop();
+    ++_speechToken;
+    await _recordings.stop();
     try {
       await _voice.invokeMethod<void>('stop');
     } on PlatformException {
@@ -121,22 +129,24 @@ class _CrewChatState extends State<CrewChat> {
   Future<void> _speak(String text, {bool next = false}) async {
     if (!mounted || !_readAloud || ModalRoute.of(context)?.isCurrent != true ||
         WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+    final token = ++_speechToken;
+    await _recordings.stop();
+    if (!mounted || token != _speechToken || !_readAloud) return;
     try {
-      if (KittenVoice.enabled) {
-        final spoken = await _kitten.speak(next ? 'Captain Redscarf here. What are we doing today?' : text, next: next);
-        if (spoken || !mounted || !_readAloud) return;
-        notice('Redscarf voice unavailable; using an installed offline voice.');
+      if (!next && RedscarfVoice.cue(text) != null) {
+        try { await _voice.invokeMethod<void>('stop'); } catch (_) {}
+        if (!mounted || token != _speechToken || !_readAloud) return;
+        if (await _recordings.play(text)) return;
+        if (!mounted || token != _speechToken || !_readAloud) return;
       }
       await _voice.invokeMethod<void>(next ? 'nextVoice' : 'speak', text);
     } on PlatformException catch (error) {
       if (!mounted) return;
-      setState(() => _readAloud = false);
       notice(error.code == 'voice'
           ? 'Install an offline English voice in Android text-to-speech settings.'
           : 'Speech unavailable. Check Android text-to-speech settings.');
     } on MissingPluginException {
       if (!mounted) return;
-      setState(() => _readAloud = false);
       notice('Speech is unavailable on this device.');
     }
   }
@@ -598,7 +608,7 @@ class _CrewChatState extends State<CrewChat> {
             itemBuilder: (_) => [
               if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) ...[
                 PopupMenuItem(value:'read', child:Text(_readAloud ? 'Mute replies' : 'Read replies aloud')),
-                const PopupMenuItem(value:'voice', child:Text('Try next voice')),
+                const PopupMenuItem(value:'voice', child:Text('Try next Android voice')),
               ],
               const PopupMenuItem(value:'call', child:Text('Hear crow call')),
               const PopupMenuItem(value:'settings', child:Text('Settings')),
