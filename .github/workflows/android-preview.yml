@@ -61,7 +61,7 @@ jobs:
       - run: python3 tools/prepare_kitten_voice.py
       - run: flutter pub get
       - run: flutter test --reporter expanded
-      - name: Build Kitten Voice Lab for ARM64
+      - name: Build offline Kitten Voice Lab for ARM64
         run: |
           flutter build apk --release --flavor lab --target-platform android-arm64 --build-number="$GITHUB_RUN_NUMBER"
           mkdir dist

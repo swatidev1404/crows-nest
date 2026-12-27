@@ -15,7 +15,7 @@ class KittenVoice {
   static const enabled = true;
   // Speaker 2 had the lowest estimated median pitch in our local greeting test.
   static const maleSpeakers = [2, 0, 4, 6];
-  final _player = AudioPlayer();
+  AudioPlayer? _player;
   Future<String>? _assets;
   int _generation = 0;
   bool _disposed = false;
@@ -39,7 +39,7 @@ class KittenVoice {
   Future<bool> speak(String text, {bool next = false}) async {
     final token = ++_generation;
     try {
-      await _player.stop();
+      await _player?.stop();
       final path = await (_assets ??= _prepare());
       final db = DatabaseService();
       var sid = int.tryParse(await db.getSetting('redscarf_kitten_sid') ?? '') ?? maleSpeakers.first;
@@ -55,13 +55,13 @@ class KittenVoice {
       final run = () async {
         await prior.catchError((_) {});
         if (_disposed || token != _generation) return;
-        wav = await Isolate.run(() => _synthesize(path, text, voice));
+        wav = await _render(path, text, voice);
       }();
       _worker = run;
       await run;
       if (_disposed || token != _generation) return true;
       if (wav == null || wav!.isEmpty) return false;
-      await _player.play(BytesSource(wav!, mimeType: 'audio/wav'));
+      await (_player ??= AudioPlayer()).play(BytesSource(wav!, mimeType: 'audio/wav'));
       return true;
     } catch (_) {
       // Do not log private reply text, model inputs or intermediate phonemes.
@@ -72,15 +72,19 @@ class KittenVoice {
 
   Future<void> stop() async {
     ++_generation;
-    try { await _player.stop(); } catch (_) {}
+    try { await _player?.stop(); } catch (_) {}
   }
 
   void dispose() {
     _disposed = true;
     ++_generation;
-    _player.dispose();
+    _player?.dispose();
   }
 }
+
+// Keep the isolate callback free of player state and pending futures.
+Future<Uint8List> _render(String path, String text, int sid) =>
+    Isolate.run(() => _synthesize(path, text, sid));
 
 Uint8List _synthesize(String path, String text, int sid) {
   sherpa.initBindings();
@@ -94,7 +98,6 @@ Uint8List _synthesize(String path, String text, int sid) {
       numThreads: 2,
       debug: false,
     ),
-    maxNumSenetences: 1,
   );
   final tts = sherpa.OfflineTts(config);
   try {
