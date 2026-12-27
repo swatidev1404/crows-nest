@@ -77,8 +77,8 @@ String activeTime(Duration duration) {
 class ActivitySlice {
   final String title;
   final DateTime start, end;
-  final bool instant, running;
-  const ActivitySlice(this.title, this.start, this.end, this.instant, this.running);
+  final bool instant, running, open;
+  const ActivitySlice(this.title, this.start, this.end, this.instant, this.running, {this.open = false});
   String get label => instant
       ? '${DateFormat.jm().format(start)} · $title'
       : '${DateFormat.jm().format(start)} – ${running ? "now" : DateFormat.jm().format(end)} · $title · ${activeTime(end.difference(start))}';
@@ -132,7 +132,8 @@ class Activity {
       if (!begin.isBefore(until) || end.isBefore(from) ||
           (end == from && begin.isBefore(from))) continue;
       yield ActivitySlice(title, begin.isBefore(from) ? from : begin,
-          end.isAfter(until) ? until : end, instant, span.length == 1 && now.isBefore(until));
+          end.isAfter(until) ? until : end, instant, span.length == 1 && now.isBefore(until),
+          open: running || state == 'paused');
     }
   }
 }

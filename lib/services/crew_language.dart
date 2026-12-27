@@ -117,4 +117,29 @@ class CrewLanguage {
         _length.hasMatch(title) || _relative.hasMatch(title)) return null;
     return CalendarRoutine('', title, date, cadence, minute, duration);
   }
+  static CalendarRoutine onDay(String command, DateTime date, CalendarRoutine? original) {
+    final parsed = parse('$command today', date);
+    if (parsed == null || parsed.effective != date || _relative.hasMatch(command)) {
+      throw const FormatException('Use a name and time, like “Read at 7 pm for 20 min”.');
+    }
+    return CalendarRoutine(original?.id ?? '', parsed.title, date,
+        original?.cadence ?? Cadence.once, parsed.minute, parsed.duration);
+  }
+
+  static ({Set<int> days, int minute, int duration}) repeatSpec(String text, int length) {
+    const error = FormatException('Try “Mon, Wed, Fri at 7 pm for 20 min”.');
+    final parts = text.toLowerCase().split(' at ');
+    if (parts.length != 2) throw error;
+    final days = <int>{};
+    for (final word in parts.first.split(RegExp(r'[,\s]+'))) {
+      if (word == 'and') continue;
+      final i = _days.indexWhere((d) => word == d || word == d.substring(0,3));
+      if (i < 0) throw error;
+      days.add(i+1);
+    }
+    final duration = _length.hasMatch(parts.last) ? '' : ' for $length min';
+    final parsed = parse('Repeat today at ${parts.last}$duration', DateTime.now());
+    if (parsed == null || parsed.title != 'Repeat' || days.isEmpty) throw error;
+    return (days: days, minute: parsed.minute, duration: parsed.duration);
+  }
 }

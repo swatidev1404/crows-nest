@@ -14,7 +14,7 @@ enum AppThemeMode {
 }
 
 class ThemeProvider extends ChangeNotifier {
-  AppThemeMode _currentThemeMode = AppThemeMode.oceanicDark;
+  AppThemeMode _currentThemeMode = AppThemeMode.nordicLight;
   final DatabaseService _db = DatabaseService();
   Timer? _autoShiftTimer;
   AppThemeMode? _lastAutoTheme;
@@ -132,7 +132,7 @@ class ThemeProvider extends ChangeNotifier {
   }
 
   Future<void> reloadAfterRestore() async {
-    _currentThemeMode = AppThemeMode.oceanicDark;
+    _currentThemeMode = AppThemeMode.nordicLight;
     await _loadSavedTheme();
     notifyListeners();
   }

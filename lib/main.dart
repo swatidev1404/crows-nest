@@ -1,105 +1,58 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
-import 'package:crows_nest/screens/app_shell.dart';
-import 'package:crows_nest/screens/home_screen.dart';
+import 'providers/calendar_provider.dart';
+import 'providers/theme_provider.dart';
+import 'screens/calendar_screen.dart';
 import 'screens/crew_chat.dart';
-import 'package:crows_nest/providers/calendar_provider.dart';
-import 'package:crows_nest/providers/theme_provider.dart';
-import 'package:crows_nest/services/sound_service.dart';
-import 'package:crows_nest/screens/blueprint_manager_screen.dart';
-import 'package:crows_nest/screens/settings_screen.dart';
-import 'package:crows_nest/screens/calendar_screen.dart';
-import 'package:crows_nest/screens/sailors_almanac_screen.dart';
+import 'screens/settings_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(
-    MultiProvider(
-      providers: [
-        ChangeNotifierProvider(create: (_) => ThemeProvider()),
-        ChangeNotifierProvider(create: (_) => CalendarProvider()),
-        ChangeNotifierProvider(create: (_) => SoundService()),
-      ],
-      child: const CrowsNestApp(),
-    ),
-  );
+  runApp(MultiProvider(
+    providers: [
+      ChangeNotifierProvider(create: (_) => ThemeProvider()),
+      ChangeNotifierProvider(create: (_) => CalendarProvider()),
+    ],
+    child: const CrowsNestApp(),
+  ));
 }
 
-final _rootNavigatorKey = GlobalKey<NavigatorState>();
-final _shellNavigatorKey = GlobalKey<NavigatorState>();
-
-final GoRouter _router = GoRouter(
-  navigatorKey: _rootNavigatorKey,
-  initialLocation: '/',
-  routes: [
-    GoRoute(
-      path: '/',
-      builder: (context, state) => Selector<CalendarProvider, int>(
-        selector: (_, calendar) => calendar.restoreGeneration,
-        builder: (_, generation, child) => CrewChat(key: ValueKey(generation)),
-      ),
+final _router = GoRouter(routes: [
+  GoRoute(
+    path: '/',
+    builder: (context, state) => Selector<CalendarProvider, int>(
+      selector: (_, calendar) => calendar.restoreGeneration,
+      builder: (_, generation, child) => CrewChat(key: ValueKey(generation)),
     ),
-    ShellRoute(
-      navigatorKey: _shellNavigatorKey,
-      builder: (context, state, child) {
-        return AppShell(child: child);
-      },
-      routes: [
-        GoRoute(
-          path: '/timeline',
-          builder: (context, state) => const HomeScreen(),
-        ),
-        GoRoute(
-          path: '/calendar',
-          builder: (context, state) => const CalendarScreen(),
-        ),
-        GoRoute(
-          path: '/blocks',
-          builder: (context, state) => const BlueprintManagerScreen(),
-        ),
-        GoRoute(
-          path: '/guide',
-          builder: (context, state) => const SailorsAlmanacScreen(),
-        ),
-        GoRoute(
-          path: '/stats',
-          builder: (context, state) => const Center(child: Text('Stats Screen')),
-        ),
-        GoRoute(
-          path: '/settings',
-          builder: (context, state) => const SettingsScreen(),
-        ),
-      ],
-    ),
-  ],
-);
+  ),
+  GoRoute(path: '/calendar', builder: (_, state) => const CalendarScreen()),
+  GoRoute(path: '/settings', builder: (_, state) => const SettingsScreen()),
+]);
 
-class CrowsNestApp extends StatefulWidget {
-  const CrowsNestApp({Key? key}) : super(key: key);
-
-  @override
-  State<CrowsNestApp> createState() => _CrowsNestAppState();
-}
-
-class _CrowsNestAppState extends State<CrowsNestApp> {
-  @override
-  void initState() {
-    super.initState();
-    // Play the young captain's crow & sea ambiance on app launch
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      SoundService().playStartupSound();
-    });
-  }
+class CrowsNestApp extends StatelessWidget {
+  const CrowsNestApp({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final themeProvider = Provider.of<ThemeProvider>(context);
-
+    final appearance = context.watch<ThemeProvider>();
+    final scheme = ColorScheme.fromSeed(seedColor: const Color(0xff007d70)).copyWith(
+      primary: const Color(0xff007669),
+      onPrimary: Colors.white,
+      surface: const Color(0xfffff9f2),
+      onSurface: const Color(0xff102039),
+      primaryContainer: const Color(0xffd8f3e6),
+      onPrimaryContainer: const Color(0xff0d302c),
+      surfaceContainerHigh: const Color(0xfff1ebe3),
+    );
     return MaterialApp.router(
-      title: "Crow's Nest",
       debugShowCheckedModeBanner: false,
-      theme: themeProvider.themeData,
+      title: "Crow's Nest",
+      theme: appearance.activeEffectiveThemeMode == AppThemeMode.nordicLight
+          ? ThemeData(useMaterial3: true, colorScheme: scheme,
+              scaffoldBackgroundColor: scheme.surface,
+              appBarTheme: const AppBarTheme(centerTitle: false, scrolledUnderElevation: 0))
+          : appearance.themeData,
       routerConfig: _router,
     );
   }

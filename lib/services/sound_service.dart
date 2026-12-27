@@ -43,10 +43,10 @@ class SoundService extends ChangeNotifier {
 
   /// Plays crow caw sound effect
   Future<void> playCrowCaw() async {
-    if (!_soundEnabled) return;
+    // Explicit portrait taps are independent of automatic sound preferences.
     try {
       await _crowPlayer.stop();
-      await _crowPlayer.play(AssetSource('audio/crow_caw.wav'), volume: 0.85);
+      await _crowPlayer.play(AssetSource('audio/redscarf.wav'), volume: 0.55);
     } catch (e) {
       debugPrint('Error playing crow caw: $e');
     }

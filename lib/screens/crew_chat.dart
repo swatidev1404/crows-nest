@@ -4,8 +4,9 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
-import 'package:provider/provider.dart';
-import '../providers/calendar_provider.dart';
+import 'calendar_screen.dart';
+import '../services/day_context.dart';
+import '../services/sound_service.dart';
 import '../services/activity_log.dart';
 import '../services/crew_language.dart';
 import '../services/crew_store.dart';
@@ -86,11 +87,11 @@ class _CrewChatState extends State<CrewChat> {
     }
   }
 
-  Future<void> _speak(String text) async {
+  Future<void> _speak(String text, {bool next = false}) async {
     if (!mounted || !_readAloud || ModalRoute.of(context)?.isCurrent != true ||
         WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
     try {
-      await _voice.invokeMethod<void>('speak', text);
+      await _voice.invokeMethod<void>(next ? 'nextVoice' : 'speak', text);
     } on PlatformException catch (error) {
       if (!mounted) return;
       setState(() => _readAloud = false);
@@ -178,8 +179,26 @@ class _CrewChatState extends State<CrewChat> {
 
   Activity? active;
 
-  Future<void> chooseRepeat(MessageRow row, String choice) async {
+  DayRequest? request;
+  MessageRow? repeatRow;
+  String previousInput = '';
+
+  void finishMode() {
+    request = null;
+    repeatRow = null;
+    input.text = previousInput;
+    previousInput = '';
+  }
+
+  Future<void> chooseRepeat(MessageRow row, String choice, [String? spec]) async {
     if (busy) return;
+    if (choice == 'custom' && spec == null) {
+      previousInput = input.text.trim().toLowerCase() == 'custom' ? '' : input.text;
+      input.clear();
+      setState(() => repeatRow = row);
+      focus.requestFocus();
+      return;
+    }
     setState(() => busy = true);
     try {
       final item = await store.offered(row);
@@ -187,64 +206,18 @@ class _CrewChatState extends State<CrewChat> {
       var time = TimeOfDay.fromDateTime(item.start);
       var duration = (item.elapsed(DateTime.now()).inSeconds / 60).ceil().clamp(1, 1440).toInt();
       final days = <int>{};
-      if (choice == 'custom') {
-        days.add(item.start.weekday);
-        final accepted = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => StatefulBuilder(
-            builder: (ctx, redraw) => AlertDialog(
-              title: Text('Repeat ${item.title}'),
-              content: SingleChildScrollView(
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  const Text('Choose days each week. Starts after today.'),
-                  Wrap(spacing: 6, children: [
-                    for (var i = 1; i <= 7; i++)
-                      FilterChip(
-                        label: Text(DateFormat.E().format(DateTime(2024, 1, i))),
-                        selected: days.contains(i),
-                        onSelected: (on) => redraw(() {
-                          if (on) { days.add(i); } else { days.remove(i); }
-                        }),
-                      ),
-                  ]),
-                  TextButton.icon(
-                    icon: const Icon(Icons.schedule),
-                    label: Text(time.format(ctx)),
-                    onPressed: () async {
-                      final next = await showTimePicker(context: ctx, initialTime: time);
-                      if (ctx.mounted && next != null) redraw(() => time = next);
-                    },
-                  ),
-                  if (!item.instant)
-                    TextFormField(
-                      initialValue: duration.toString(),
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'Minutes'),
-                      onChanged: (v) => redraw(() => duration = int.tryParse(v) ?? 0),
-                    ),
-                  if (time.hour * 60 + time.minute + duration > 1440 || duration <= 0)
-                    const Text('Choose a duration that fits before midnight.'),
-                ]),
-              ),
-              actions: [
-                TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Back')),
-                FilledButton(
-                  onPressed: days.isEmpty || duration <= 0 ||
-                          time.hour * 60 + time.minute + duration > 1440
-                      ? null : () => Navigator.pop(ctx, true),
-                  child: const Text('Save routine'),
-                ),
-              ],
-            ),
-          ),
-        );
-        if (accepted != true || !mounted) return;
+      if (spec != null) {
+        final parsed = CrewLanguage.repeatSpec(spec, duration);
+        days.addAll(parsed.days);
+        duration = parsed.duration;
+        time = TimeOfDay(hour: parsed.minute ~/ 60, minute: parsed.minute % 60);
       }
       final label = await store.repeatActivity(row, item, choice,
           minute: time.hour * 60 + time.minute, duration: duration, weekdays: days);
       if (!mounted) return;
       setState(() {
-        final i = messages.indexOf(row);
+        if (spec != null) finishMode();
+        final i = messages.indexWhere((m) => m['id'] == row['id']);
         if (i >= 0) messages[i] = {...row, 'decision': label};
       });
       _speak(label);
@@ -275,12 +248,17 @@ class _CrewChatState extends State<CrewChat> {
     final timer = active;
     if (timer == null) return const SizedBox.shrink();
     return Material(
-      color: Theme.of(context).colorScheme.secondaryContainer,
+      color: Theme.of(context).colorScheme.primaryContainer,
       child: Row(children: [
         const SizedBox(width: 12),
-        Expanded(child: Text(
-          '${timer.title} · ${timer.running ? "since ${DateFormat.jm().format(DateTime.fromMillisecondsSinceEpoch(timer.spans.last.first))}" : "paused"}',
-          maxLines: 1, overflow: TextOverflow.ellipsis,
+        Expanded(child: StreamBuilder<int>(
+          stream: timer.running ? Stream.periodic(const Duration(seconds:1), (n) => n) : null,
+          builder: (_, snapshot) {
+            final elapsed = timer.elapsed(DateTime.now());
+            final clock = elapsed.toString().split('.').first;
+            return Text('${timer.title}\n$clock${timer.running ? "" : " · paused"}',
+              maxLines: 2, overflow: TextOverflow.ellipsis);
+          },
         )),
         TextButton(
           onPressed: locked ? null : () => send(timer.running ? 'Pause' : 'Resume'),
@@ -294,13 +272,18 @@ class _CrewChatState extends State<CrewChat> {
   Future<void> send([String? quick, bool consume = false]) async {
     final text = quick ?? input.text.trim();
     if (text.isEmpty || busy) return;
+    if (quick == null && repeatRow != null) {
+      await chooseRepeat(repeatRow!, 'custom', text);
+      return;
+    }
+    final mode = quick == null ? request : null;
     final response = text.trim().toLowerCase().replaceFirst(RegExp(r'[.!?]+$'), '').replaceAll('’', "'");
     final choice = const {
       'daily': 'daily', 'every day': 'daily', 'repeat daily': 'daily',
       'weekdays': 'weekdays', 'just today': 'later', 'no': 'later',
       "don't ask again": 'never', 'custom': 'custom',
     }[response];
-    if (choice != null && messages.isNotEmpty) {
+    if (mode == null && choice != null && messages.isNotEmpty) {
       final latest = messages.first;
       if (latest['decision'] == null && '${latest['draft']}'.startsWith('activity:')) {
         await chooseRepeat(latest, choice);
@@ -312,18 +295,12 @@ class _CrewChatState extends State<CrewChat> {
     }
     setState(() => busy = true);
     try {
-      final reply = await store.send(text);
+      final reply = await store.send(text, selected: mode?.date, original: mode?.original);
       if (!mounted) return;
-      if (quick == null || consume) {
+      if (mode != null) {
+        finishMode();
+      } else if (quick == null || consume) {
         input.clear();
-      }
-      if (quick != null || text.contains('@') || ActivityCommand.parse(text) != null) {
-        try {
-          await context.read<CalendarProvider>().refreshActivities();
-        } catch (_) {
-          notice('Chat saved. Reopen the timeline to refresh it.');
-        }
-        if (!mounted) return;
       }
       await load();
       if (mounted) _speak(reply);
@@ -359,18 +336,31 @@ class _CrewChatState extends State<CrewChat> {
     }
   }
 
-  Widget avatar({double radius = 17}) => CircleAvatar(
-    radius: radius,
-    backgroundColor: const Color(0xffffe4ab),
-    foregroundImage: const AssetImage('assets/images/captain_redscarf.webp'),
+  Widget avatar({double radius = 17}) => IconButton(
+    tooltip: 'Hear Redscarf caw',
+    padding: EdgeInsets.zero,
+    onPressed: () async {
+      await _stopSpeech();
+      await SoundService().playCrowCaw();
+    },
+    icon: CircleAvatar(
+      radius: radius,
+      backgroundColor: const Color(0xffffe4ab),
+      foregroundImage: const AssetImage('assets/images/captain_redscarf.webp'),
+    ),
   );
 
-  void example(String text) {
-    if (busy) return;
-    input.value = TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(offset: text.length),
-    );
+  Future<void> openDay() async {
+    if (_readAloud) _stopSpeech();
+    final selection = await context.push<DayRequest>('/calendar');
+    if (!mounted || selection == null) return;
+    if (request == null && repeatRow == null) previousInput = input.text;
+    setState(() {
+      request = selection;
+      repeatRow = null;
+    });
+    final rule = selection.original;
+    input.text = rule == null ? '' : '${rule.title} at ${DateFormat('HH:mm').format(DateTime(2020,1,1,0,rule.minute))} for ${rule.duration} min';
     focus.requestFocus();
   }
 
@@ -394,23 +384,8 @@ class _CrewChatState extends State<CrewChat> {
             ),
             const SizedBox(height: 10),
             const Text(
-              'Tell me what you just did, or start a timer.',
+              'Try “Start reading” or “Drank water”.',
               textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 16),
-            Wrap(
-              alignment: WrapAlignment.center,
-              spacing: 8,
-              children: [
-                for (final phrase in ['Drank water', 'Start reading', 'Spent an hour writing'])
-                  ActionChip(label: Text(phrase), onPressed: () => example(phrase)),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Text(
-              'Tap an example to edit it before sending.',
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodySmall,
             ),
           ],
         ),
@@ -451,15 +426,6 @@ class _CrewChatState extends State<CrewChat> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    mine ? 'You' : captainName,
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 12,
-                      color: mine ? fg : colors.primary,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
                   SelectableText(
                     row['body'] as String,
                     style: TextStyle(color: fg, height: 1.35),
@@ -477,7 +443,7 @@ class _CrewChatState extends State<CrewChat> {
                         ),
                       )
                     else if ((row['draft'] as String).startsWith('activity:'))
-                      repeatChoices(row, !busy)
+                      repeatChoices(row, !busy && request == null && repeatRow == null)
                     else
                       Wrap(
                         spacing: 6,
@@ -520,27 +486,37 @@ class _CrewChatState extends State<CrewChat> {
     return Scaffold(
       appBar: AppBar(
         title: const Text(
-          captainName,
+          'Redscarf',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
         ),
         actions: [
-          if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
-            IconButton(
-              tooltip: _readAloud ? 'Mute replies' : 'Read new replies aloud',
-              onPressed: _toggleSpeech,
-              icon: Icon(_readAloud ? Icons.volume_up_rounded : Icons.volume_off_outlined),
-            ),
-          IconButton(
-            tooltip: 'Calendar',
-            onPressed: () { if (_readAloud) _stopSpeech(); context.push('/calendar'); },
-            icon: const Icon(Icons.calendar_month_outlined),
-          ),
-          IconButton(
-            tooltip: 'Timeline',
-            onPressed: () { if (_readAloud) _stopSpeech(); context.push('/timeline'); },
-            icon: const Icon(Icons.view_timeline_outlined),
+          IconButton(tooltip:'My Day', onPressed: locked ? null : openDay,
+            icon: const Icon(Icons.calendar_month_outlined)),
+          PopupMenuButton<String>(
+            onSelected: (choice) async {
+              if (choice == 'settings') {
+                if (_readAloud) _stopSpeech();
+                await context.push('/settings');
+              } else if (choice == 'voice') {
+                setState(() => _readAloud = true);
+                await _speak('', next:true);
+              } else if (choice == 'call') {
+                await _stopSpeech();
+                await SoundService().playCrowCaw();
+              } else {
+                _toggleSpeech();
+              }
+            },
+            itemBuilder: (_) => [
+              if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) ...[
+                PopupMenuItem(value:'read', child:Text(_readAloud ? 'Mute replies' : 'Read replies aloud')),
+                const PopupMenuItem(value:'voice', child:Text('Try next voice')),
+              ],
+              const PopupMenuItem(value:'call', child:Text('Hear crow call')),
+              const PopupMenuItem(value:'settings', child:Text('Settings')),
+            ],
           ),
         ],
       ),
@@ -586,6 +562,15 @@ class _CrewChatState extends State<CrewChat> {
                                 ),
                         ),
                 ),
+                if (request != null || repeatRow != null)
+                  Row(children: [
+                    const SizedBox(width:16),
+                    Expanded(child: Text(request == null ? 'Repeat · Mon, Wed, Fri at 7 pm' :
+                      '${request!.original == null ? "Add" : "Edit series"} · ${DateFormat.yMMMEd().format(request!.date)}')),
+                    IconButton(tooltip:'Cancel', onPressed: locked ? null : () => setState(finishMode),
+                        icon:const Icon(Icons.close)),
+                  ])
+                else
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -595,7 +580,7 @@ class _CrewChatState extends State<CrewChat> {
                             valueListenable: input,
                             builder: (_, value, child) {
                               final name = value.text.trim();
-                              if (name.isEmpty || name.startsWith('@') ||
+                              if (name.isEmpty || name.startsWith('@') || DayContext.accepts(name) ||
                                   ActivityCommand.parse(name) != null ||
                                   CrewLanguage.parse(name, DateTime.now()) != null ||
                                   CrewLanguage.agenda(name) != null) {
@@ -616,17 +601,6 @@ class _CrewChatState extends State<CrewChat> {
                               ]);
                             },
                           ),
-                        for (final text in const [
-                          'Log …', 'Start …', 'Today', 'Tomorrow', 'Yesterday',
-                          scheduleExample,
-                        ])
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: ActionChip(
-                              label: Text(text),
-                              onPressed: locked ? null : () => example(text.replaceFirst('…', '')),
-                            ),
-                          ),
                       ],
                     ),
                   ),
@@ -644,7 +618,7 @@ class _CrewChatState extends State<CrewChat> {
                           textInputAction: TextInputAction.send,
                           onSubmitted: (_) => send(),
                           decoration: InputDecoration(
-                            hintText: 'Message Redscarf',
+                            hintText: request != null ? 'Read at 7 pm' : repeatRow != null ? 'Days and time' : 'Message Redscarf',
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(24),
                             ),

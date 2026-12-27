@@ -7,7 +7,7 @@ import 'activity_log.dart';
 import 'crew_language.dart';
 import 'database_service.dart';
 import 'routine_store.dart';
-
+import 'day_context.dart';
 const captainName = 'Captain Redscarf';
 const scheduleExample = 'Remind me to read every day at 8 pm for 20 minutes';
 
@@ -47,7 +47,7 @@ class CrewStore {
       'draft': offer != null ? 'activity:$offer' : draft == null
           ? null
           : jsonEncode({
-              'series': '',
+              'series': draft.id,
               'effective': dayKey(draft.effective),
               'title': draft.title,
               'cadence': draft.cadence.name,
@@ -64,10 +64,10 @@ class CrewStore {
     caseSensitive: false,
   );
 
-  Future<_Reply> _reply(String command, DateTime now) async {
+  Future<_Reply> _reply(String command, DateTime now, DateTime? selected, CalendarRoutine? original) async {
     _Reply say(String body, [CalendarRoutine? draft]) => (body: body, draft: draft);
     final agenda = CrewLanguage.agenda(command);
-    if (agenda != null) {
+    if (agenda != null && selected == null) {
       final date = DateTime(
         now.year,
         now.month,
@@ -100,7 +100,8 @@ class CrewStore {
         ].join('\n'),
       );
     }
-    final draft = CrewLanguage.parse(command, now);
+    final draft = selected == null ? CrewLanguage.parse(command, now)
+        : CrewLanguage.onDay(command, selected, original);
     if (draft == null)
       return say(
         'Try “Start reading”, “Log drink water” or “$scheduleExample”.',
@@ -114,7 +115,7 @@ class CrewStore {
       for (final b in blocks)
         if (b.startTime.isBefore(end) && b.endTime.isAfter(start)) b.title,
       for (final e in entries)
-        if (e.outcome != 'skipped' &&
+        if (e.slot.seriesId != original?.id && e.outcome != 'skipped' &&
             e.slot.start.isBefore(end) &&
             e.slot.end.isAfter(start))
           e.title,
@@ -122,7 +123,7 @@ class CrewStore {
     final detail = overlaps.isEmpty
         ? 'No overlap found on the first day.'
         : 'First day overlaps with ${overlaps.join(", ")}.';
-    const intro = 'Ready for your approval, skipper.\n';
+    final intro = original == null ? '' : 'Replace this and all later occurrences?\n';
     return say(
       '$intro${draft.title}\n${DateFormat.yMMMd().add_jm().format(start)} · ${draft.duration} min · ${draft.cadence.name}\n$detail',
       draft,
@@ -139,13 +140,20 @@ class CrewStore {
     return text.replaceAll(_mention, '').trim();
   }
 
-  Future<String> send(String text) async {
+  Future<String> send(String text, {DateTime? selected, CalendarRoutine? original}) async {
     final command = commandFor(text);
-    final activity = ActivityCommand.parse(command);
+    if (selected == null && DayContext.accepts(command)) {
+      await DayContext.save(command, DateTime.now());
+      const message = 'Day Context updated. Check My Day.';
+      final db = await _db.database;
+      await db.transaction((tx) async { await _append(tx, message); });
+      return message;
+    }
+    final activity = selected == null ? ActivityCommand.parse(command) : null;
     final now = DateTime.now();
     final db = await _db.database;
     // Query the agenda before opening the write transaction.
-    final plan = activity == null ? await _reply(command, now) : null;
+    final plan = activity == null ? await _reply(command, now, selected, original) : null;
     return db.transaction((tx) async {
       await _append(tx, text, mine: true);
       if (activity != null) {

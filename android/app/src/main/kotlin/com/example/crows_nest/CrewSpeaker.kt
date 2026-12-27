@@ -14,7 +14,20 @@ class CrewSpeaker(private val context: Context) {
     private var waiting: MethodChannel.Result? = null
     private var generation = 0
 
-    fun speak(text: String, result: MethodChannel.Result) {
+    private val prefs = context.getSharedPreferences("redscarf", Context.MODE_PRIVATE)
+
+    // Voice names vary by engine. Never identify "female" as "male".
+    private fun rank(name: String): Int {
+        val parts = name.lowercase(Locale.ROOT).split('-', '_', '#', ' ')
+        return when {
+            parts.any { it == "male" || it.matches(Regex("m[0-9]*")) } -> 0
+            parts.any { it == "female" || it.matches(Regex("f[0-9]*")) } -> 2
+            else -> 1
+        }
+    }
+
+    fun speak(text: String, result: MethodChannel.Result, next: Boolean = false) {
+        if (next) close()
         stop()
         if (text.isBlank()) {
             result.success(null)
@@ -40,12 +53,23 @@ class CrewSpeaker(private val context: Context) {
                 val local = tts.voices.orEmpty().filter {
                     it.locale.language == "en" && !it.isNetworkConnectionRequired &&
                         TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
-                }.sortedBy { if (it.locale.country == Locale.getDefault().country) 0 else 1 }
-                if (local.none { tts.setVoice(it) == TextToSpeech.SUCCESS }) {
+                }.sortedWith(compareBy({ rank(it.name) },
+                    { it.locale.country != Locale.getDefault().country }, { -it.quality }, { it.name }))
+                val preferred = prefs.getString("voice", null)
+                val current = local.indexOfFirst { it.name == preferred }
+                val offset = if (next) (current.coerceAtLeast(0) + 1).coerceAtMost(local.size)
+                    else current.coerceAtLeast(0)
+                val chosen = (local.drop(offset) + local.take(offset)).firstOrNull {
+                    tts.setVoice(it) == TextToSpeech.SUCCESS
+                }
+                if (chosen == null) {
                     close()
                     result.error("voice", "Install an offline English voice", null)
                     return@post
                 }
+                if (next) prefs.edit().putString("voice", chosen.name).apply()
+                tts.setPitch(0.82f)
+                tts.setSpeechRate(0.93f)
                 play(tts, text, result)
             }
         }

@@ -30,6 +30,7 @@ class MainActivity : FlutterActivity() {
                         speaker.stop()
                         result.success(null)
                     }
+                    call.method == "nextVoice" -> speaker.speak("Captain Redscarf here. What are we doing today?", result, true)
                     call.method == "speak" -> speaker.speak(call.arguments as? String ?: "", result)
                     call.method != "dictate" -> result.notImplemented()
                     pending != null -> result.error("busy", "Already listening", null)
