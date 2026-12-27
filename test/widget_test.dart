@@ -89,7 +89,12 @@ void main() {
   test('ThemeProvider handles all 6 themes and cyclic switching correctly', () {
     final themeProvider = ThemeProvider();
 
-    // 1. Midnight Oceanic (Dark)
+    // Fresh installs open with the light chat palette.
+    expect(themeProvider.currentThemeMode, AppThemeMode.nordicLight);
+    expect(themeProvider.themeData.brightness, Brightness.light);
+
+    // Previously available dark theme remains selectable.
+    themeProvider.setTheme(AppThemeMode.oceanicDark);
     expect(themeProvider.currentThemeMode, AppThemeMode.oceanicDark);
     expect(themeProvider.currentThemeName, 'Midnight Oceanic');
     expect(themeProvider.themeData.brightness, Brightness.dark);

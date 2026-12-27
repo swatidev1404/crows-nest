@@ -52,8 +52,9 @@ class CalendarProvider extends ChangeNotifier {
     }
   }
 
-  CalendarProvider() {
-    _loadAllData();
+  final bool preload;
+  CalendarProvider({this.preload = true}) {
+    if (preload) _loadAllData();
   }
 
   Future<void> _loadAllData() async {
@@ -287,7 +288,8 @@ class CalendarProvider extends ChangeNotifier {
 
   Future<void> reloadAfterRestore() async {
     _restoreGeneration++;
-    await _loadAllData();
+    if (preload) await _loadAllData();
+    notifyListeners();
   }
 
   // Backup & Restore
@@ -299,8 +301,7 @@ class CalendarProvider extends ChangeNotifier {
   Future<Map<String, int>> importDataJsonString(String jsonString, {bool replace = true}) async {
     final Map<String, dynamic> map = jsonDecode(jsonString) as Map<String, dynamic>;
     final summary = await _db.importAllDataFromJson(map, replaceExisting: replace);
-    await _loadAllData();
-    notifyListeners();
+    await reloadAfterRestore();
     return summary;
   }
 }

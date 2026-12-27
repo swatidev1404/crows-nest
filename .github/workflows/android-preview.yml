@@ -68,7 +68,7 @@ jobs:
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
           **Android test build** — download **CrowsNest-Lab.apk** under Assets on your phone. The source archives are for developers.
 
-          Redscarf chat and My Day replace the dashboard. Tap his portrait for the new crow call. In the menu, enable spoken replies or try another installed offline English voice. Existing schedules and activity logs are supported. Before replacing an earlier Lab build, use Settings → Backup & restore → Save backup to phone.
+          Redscarf chat and My Day replace the dashboard. New installs start in light mode. Tap his portrait for the new crow call. In the menu, enable spoken replies or try another installed offline English voice. Existing schedules and activity logs are supported. Before replacing an earlier Lab build, use Settings → Backup & restore → Save backup to phone.
 
           This preview uses a temporary build-runner signing key. A later build may require uninstalling Lab, which deletes its local data. Save a backup from Settings before uninstalling. Keep the backup private. Use test data only.
 
