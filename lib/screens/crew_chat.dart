@@ -646,7 +646,7 @@ class _CrewChatState extends State<CrewChat> {
                       '${request!.original == null ? "Add" : "Edit series"} · ${DateFormat.yMMMEd().format(request!.date)}')),
                     IconButton(tooltip:'Cancel', onPressed: locked ? null : () => setState(finishMode),
                         icon:const Icon(Icons.close)),
-                  ])
+                  ]),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(14, 6, 14, 12),
                   child: Row(
