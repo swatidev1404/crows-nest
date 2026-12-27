@@ -5,7 +5,7 @@ Voice Lab APK uses Kitten Nano 0.8 INT8 via sherpa-onnx 2.0.4, with the MIT Dart
 phonemize frontend and four male voices (speaker IDs 0, 2, 4, 6). This is an
 experimental English-only integration, not an LLM, voice cloning or online service.
 
-Use a **clean, disposable checkout** of this branch:
+Android preview builds both APKs on main. To reproduce Voice Lab locally, use a **clean, disposable checkout**:
 ```sh
 python3 tools/prepare_kitten_voice.py
 flutter pub get
