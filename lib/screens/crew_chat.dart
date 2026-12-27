@@ -10,6 +10,7 @@ import '../services/activity_log.dart';
 import '../services/crew_language.dart';
 import '../services/crew_store.dart';
 import '../services/database_service.dart';
+import '../services/kitten_voice.dart';
 
 class CrewChat extends StatefulWidget {
   final CrewStore? store;
@@ -21,6 +22,7 @@ class CrewChat extends StatefulWidget {
 class _CrewChatState extends State<CrewChat> {
   late final store = widget.store ?? CrewStore();
   final input = TextEditingController();
+  final _kitten = KittenVoice();
   final focus = FocusNode();
   final scroll = ScrollController();
   final messages = <MessageRow>[];
@@ -36,6 +38,7 @@ class _CrewChatState extends State<CrewChat> {
   @override
   void dispose() {
     if (_readAloud) _stopSpeech();
+    _kitten.dispose();
     input.dispose();
     focus.dispose();
     scroll.dispose();
@@ -105,6 +108,7 @@ class _CrewChatState extends State<CrewChat> {
   }
 
   Future<void> _stopSpeech() async {
+    await _kitten.stop();
     try {
       await _voice.invokeMethod<void>('stop');
     } on PlatformException {
@@ -118,6 +122,11 @@ class _CrewChatState extends State<CrewChat> {
     if (!mounted || !_readAloud || ModalRoute.of(context)?.isCurrent != true ||
         WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
     try {
+      if (KittenVoice.enabled) {
+        final spoken = await _kitten.speak(next ? 'Captain Redscarf here. What are we doing today?' : text, next: next);
+        if (spoken || !mounted || !_readAloud) return;
+        notice('Redscarf voice unavailable; using an installed offline voice.');
+      }
       await _voice.invokeMethod<void>(next ? 'nextVoice' : 'speak', text);
     } on PlatformException catch (error) {
       if (!mounted) return;
