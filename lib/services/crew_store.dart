@@ -38,13 +38,14 @@ class CrewStore {
     bool mine = false,
     CalendarRoutine? draft,
     String? offer,
+    String? actionPrompt,
   }) async {
     final id = await tx.insert('crew_messages', {
       'audience': captainName,
       'sender': mine ? 'me' : 'scheduler',
       'body': body,
       'sent': DateTime.now().millisecondsSinceEpoch,
-      'draft': offer != null ? 'activity:$offer' : draft == null
+      'draft': actionPrompt ?? (offer != null ? 'activity:$offer' : draft == null
           ? null
           : jsonEncode({
               'series': draft.id,
@@ -53,7 +54,7 @@ class CrewStore {
               'cadence': draft.cadence.name,
               'minute': draft.minute,
               'duration': draft.duration,
-            }),
+            })),
     });
     await tx.insert('crew_links', {'messageId': id, 'member': 'scheduler'});
   }
@@ -154,8 +155,32 @@ class CrewStore {
     final db = await _db.database;
     // Query the agenda before opening the write transaction.
     final plan = activity == null ? await _reply(command, now, selected, original) : null;
+    final running = activity != null &&
+        (activity.action == ActivityAction.finish || activity.action == ActivityAction.completed)
+        ? await ActivityLog.current(db) : null;
+    final matchesTimer = running != null && activity != null &&
+        (activity.title.isEmpty || activity.title.toLowerCase().trim() == running.key);
+    final needsEnd = matchesTimer && activity != null &&
+        (activity.action == ActivityAction.finish || activity.action == ActivityAction.completed);
+    final needsTime = activity != null && (needsEnd || activity.action == ActivityAction.start ||
+        (activity.action == ActivityAction.instant && activity.minutes == 0) ||
+        (activity.action == ActivityAction.completed && !matchesTimer));
+    final needsChoice = activity == null && selected == null && plan?.draft == null &&
+        CrewLanguage.agenda(command) == null && command.isNotEmpty && command.length <= 240;
     return db.transaction((tx) async {
       await _append(tx, text, mine: true);
+      if (needsTime) {
+        final kind = needsEnd ? 'end' : activity!.action == ActivityAction.start ? 'start' : 'done';
+        final title = needsEnd ? running!.title : activity!.title;
+        final prompt = timePrompt(kind);
+        await _append(tx, prompt, actionPrompt: 'activity-time:$kind:$title');
+        return prompt;
+      }
+      if (needsChoice) {
+        const prompt = 'Is this already done, or would you like to start a timer?';
+        await _append(tx, prompt, actionPrompt: 'activity-choice:$command');
+        return prompt;
+      }
       if (activity != null) {
         final response = await ActivityLog.apply(tx, activity, now);
         await _append(tx, response.text, offer: response.offer);
@@ -164,6 +189,96 @@ class CrewStore {
       final reply = plan!;
       await _append(tx, reply.body, draft: reply.draft);
       return reply.body;
+    });
+  }
+
+  static String timePrompt(String kind) => switch (kind) {
+    'start' => 'Did you start now or earlier?',
+    'end' => 'Did you finish the timer now or earlier?',
+    _ => 'Was it done now or earlier?',
+  };
+
+  // A bare clock time refers to today; yesterday must be explicit.
+  static DateTime earlierTime(String text, DateTime now) {
+    final match = RegExp(
+      r'^(?:(today|yesterday)\s+(?:at\s+)?)?(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$',
+      caseSensitive: false,
+    ).firstMatch(text.trim());
+    if (match == null) throw const FormatException('Enter a time such as 8:30 am, 14:00 or yesterday at 9 pm.');
+    var hour = int.parse(match[2]!);
+    final minute = int.tryParse(match[3] ?? '') ?? 0;
+    final suffix = match[4]?.toLowerCase();
+    if (minute > 59 || (suffix != null && (hour < 1 || hour > 12)) ||
+        (suffix == null && (hour > 23 || match[3] == null))) {
+      throw const FormatException('Choose a valid time, for example 8:30 am or 14:00.');
+    }
+    if (suffix != null) hour = hour % 12 + (suffix == 'pm' ? 12 : 0);
+    final date = DateTime(now.year, now.month, now.day - (match[1]?.toLowerCase() == 'yesterday' ? 1 : 0), hour, minute);
+    if (date.isAfter(now)) throw const FormatException('That time is in the future. If you mean yesterday, say so.');
+    return date;
+  }
+
+  Future<String> chooseActivity(MessageRow row, String choice, {String? enteredTime}) async {
+    final draft = row['draft'] as String;
+    final initial = draft.startsWith('activity-choice:');
+    final match = RegExp(r'^activity-(time|earlier):(done|start|end):(.*)$', dotAll: true).firstMatch(draft);
+    if (!initial && match == null) throw const FormatException('This activity choice is no longer available.');
+    final stage = initial ? 'choice' : match![1]!;
+    final kind = initial ? choice : match![2]!;
+    final title = initial ? draft.substring('activity-choice:'.length) : match![3]!;
+    final now = DateTime.now();
+    final db = await _db.database;
+    return db.transaction((tx) async {
+      Future<void> resolve(String label) async {
+        final changed = await tx.update('crew_messages', {'decision': label},
+            where: 'id = ? AND draft = ? AND decision IS NULL', whereArgs: [row['id'], draft]);
+        if (changed != 1) throw const FormatException('Already handled.');
+      }
+      if (choice == 'cancel') {
+        await resolve('Cancelled');
+        const prompt = 'Cancelled.';
+        await _append(tx, prompt);
+        return prompt;
+      }
+      if (kind != 'done' && kind != 'start' && kind != 'end') throw const FormatException('Choose Done or Start timer.');
+      if (stage == 'choice' && (choice == 'done' || choice == 'start')) {
+        await resolve(choice == 'done' ? 'Done' : 'Start timer');
+        final prompt = timePrompt(kind);
+        await _append(tx, prompt, actionPrompt: 'activity-time:$kind:$title');
+        return prompt;
+      }
+      if (stage == 'time' && choice == 'earlier') {
+        await resolve('Earlier time');
+        const example = 'For example, 8:30 am or yesterday at 9 pm.';
+        final prompt = kind == 'start' ? 'What time did you start? $example' : 'What time did you finish? $example';
+        await _append(tx, prompt, actionPrompt: 'activity-earlier:$kind:$title');
+        return prompt;
+      }
+      if (!(stage == 'time' && choice == 'now') && !(stage == 'earlier' && choice == 'time')) {
+        throw const FormatException('Choose now or enter an earlier time.');
+      }
+      final eventAt = stage == 'earlier' ? earlierTime(enteredTime ?? '', now) : now;
+      final timer = await ActivityLog.current(tx);
+      if (kind == 'start' && timer != null) {
+        throw const FormatException('Finish the existing timer before starting another.');
+      }
+      if (kind == 'end' && (timer == null || timer.key != title.toLowerCase().trim())) {
+        throw const FormatException('That timer is no longer running.');
+      }
+      if (kind == 'end' && eventAt.isBefore(DateTime.fromMillisecondsSinceEpoch(timer!.spans.last.last))) {
+        throw const FormatException('Finish time must be after the last start, pause or resume.');
+      }
+      await resolve(stage == 'earlier' ? DateFormat.yMMMd().add_jm().format(eventAt) : 'Now');
+      if (stage == 'earlier') await _append(tx, enteredTime!, mine: true);
+      final result = await ActivityLog.apply(tx,
+          ActivityCommand(switch (kind) {
+            'start' => ActivityAction.start,
+            'end' => ActivityAction.finish,
+            _ => ActivityAction.instant,
+          }, title),
+          now, occurredAt: eventAt);
+      await _append(tx, result.text, offer: result.offer);
+      return result.text;
     });
   }
 

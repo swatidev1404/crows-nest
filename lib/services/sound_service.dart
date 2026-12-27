@@ -52,6 +52,12 @@ class SoundService extends ChangeNotifier {
     }
   }
 
+  /// Automatic opening caw respects the user's saved sound preference.
+  Future<void> playOpeningCaw() async {
+    await _loadSettings();
+    if (_soundEnabled) await playCrowCaw();
+  }
+
   /// Plays ocean waves ambiance
   Future<void> playOceanWaves() async {
     if (!_soundEnabled) return;

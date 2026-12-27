@@ -158,7 +158,7 @@ class ActivityLog {
         ..sort((a, b) => a.start.compareTo(b.start));
   }
 
-  static Future<ActivityReply> apply(Transaction tx, ActivityCommand command, DateTime now) async {
+  static Future<ActivityReply> apply(Transaction tx, ActivityCommand command, DateTime now, {DateTime? occurredAt}) async {
     ActivityReply say(String text, [String? offer]) => (text: text, offer: offer);
     final action = command.action;
     final ms = now.millisecondsSinceEpoch;
@@ -182,13 +182,15 @@ class ActivityLog {
       if (currentTimer != null && action == ActivityAction.start) {
         return say('Still tracking ${currentTimer.title}. Say “Done” before starting another timer.');
       }
-      final start = ms - command.minutes * 60000;
+      final eventMs = (occurredAt ?? now).millisecondsSinceEpoch;
+      if (eventMs > ms) throw const FormatException('Choose a time in the past.');
+      final start = eventMs - command.minutes * 60000;
       final running = action == ActivityAction.start;
       item = Activity(now.microsecondsSinceEpoch.toString(), command.title.trim(),
           running ? 'running' : command.minutes == 0 ? 'instant' : 'finished',
-          [running ? [ms] : [start, ms]]);
+          [running ? [eventMs] : [start, eventMs]]);
       await tx.insert('activities', item.record);
-      if (running) return say('Started ${item.title} at ${DateFormat.jm().format(now)}. Say “Pause” or “Done”.');
+      if (running) return say('Started ${item.title} at ${DateFormat.jm().format(item.start)}. Say “Pause” or “Done”.');
     } else {
       if (currentTimer == null) return say('No timer running. Say “Starting my workout” or “Log drink water”.');
       if (action == ActivityAction.finish && command.title.isNotEmpty &&
@@ -198,7 +200,8 @@ class ActivityLog {
       if (action == ActivityAction.elapsed) {
         return say('${currentTimer.title} · ${currentTimer.state} · ${activeTime(currentTimer.elapsed(now))}');
       }
-      item = currentTimer.change(namedDone ? ActivityAction.finish : action, now);
+      item = currentTimer.change(namedDone ? ActivityAction.finish : action,
+          action == ActivityAction.finish || namedDone ? (occurredAt ?? now) : now);
       await tx.update('activities', item.record, where: 'id = ?', whereArgs: [item.id]);
       if (action != ActivityAction.finish && !namedDone) {
         return say('${item.title} ${item.running ? "resumed" : "paused"}. ${activeTime(item.elapsed(now))} so far.');

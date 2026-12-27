@@ -5,20 +5,21 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import 'calendar_screen.dart';
-import '../services/day_context.dart';
 import '../services/sound_service.dart';
 import '../services/activity_log.dart';
 import '../services/crew_language.dart';
 import '../services/crew_store.dart';
+import '../services/database_service.dart';
 
 class CrewChat extends StatefulWidget {
-  const CrewChat({super.key});
+  final CrewStore? store;
+  const CrewChat({super.key, this.store});
   @override
   State<CrewChat> createState() => _CrewChatState();
 }
 
 class _CrewChatState extends State<CrewChat> {
-  final store = CrewStore();
+  late final store = widget.store ?? CrewStore();
   final input = TextEditingController();
   final focus = FocusNode();
   final scroll = ScrollController();
@@ -67,6 +68,7 @@ class _CrewChatState extends State<CrewChat> {
         more = rows.length == CrewStore.pageSize;
       });
       if (!older && scroll.hasClients) scroll.jumpTo(0);
+      if (!older && widget.store == null) _openingAudio();
     } catch (_) {
       if (mounted && token == generation) setState(() => failed = true);
     } finally {
@@ -76,6 +78,31 @@ class _CrewChatState extends State<CrewChat> {
 
   static const _voice = MethodChannel('crows_nest/voice');
   bool _readAloud = false;
+  bool _openingPlayed = false;
+  bool _speechChoiceMade = false;
+
+  Future<void> _openingAudio() async {
+    if (_openingPlayed || kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    _openingPlayed = true;
+    try {
+      final value = await DatabaseService().getSetting('crew_read_aloud');
+      if (!mounted) return;
+      if (!_speechChoiceMade) setState(() => _readAloud = value != 'false');
+      if (ModalRoute.of(context)?.isCurrent == true &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        await SoundService().playOpeningCaw();
+      }
+    } catch (_) {
+      // The optional sound must not block chat.
+    }
+  }
+
+  void _saveSpeechPreference() async {
+    _speechChoiceMade = true;
+    try {
+      await DatabaseService().setSetting('crew_read_aloud', _readAloud.toString());
+    } catch (_) {}
+  }
 
   Future<void> _stopSpeech() async {
     try {
@@ -107,6 +134,7 @@ class _CrewChatState extends State<CrewChat> {
 
   void _toggleSpeech() {
     setState(() => _readAloud = !_readAloud);
+    _saveSpeechPreference();
     if (_readAloud) {
       _speak('I’ll read my replies aloud.');
     } else {
@@ -269,6 +297,43 @@ class _CrewChatState extends State<CrewChat> {
     );
   }
 
+  Future<void> chooseActivity(MessageRow row, String choice, {String? enteredTime}) async {
+    if (busy || failed) return;
+    setState(() => busy = true);
+    try {
+      final reply = await store.chooseActivity(row, choice, enteredTime: enteredTime);
+      if (!mounted) return;
+      if (enteredTime != null) input.clear();
+      await load();
+      if (mounted) {
+        _speak(reply);
+        if (choice == 'earlier') focus.requestFocus();
+      }
+    } on FormatException catch (error) {
+      notice(error.message);
+    } catch (_) {
+      notice('Could not save that choice. Please retry.');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Widget activityChoices(MessageRow row, bool enabled) {
+    final draft = row['draft'] as String;
+    final choices = draft.startsWith('activity-choice:')
+        ? <String, String>{'done': 'Done', if (active == null) 'start': 'Start timer'}
+        : draft.startsWith('activity-time:')
+            ? <String, String>{'now': 'Now', 'earlier': 'Earlier time'}
+            : <String, String>{};
+    return Wrap(spacing: 6, children: [
+      for (final option in choices.entries)
+        ActionChip(label: Text(option.value),
+            onPressed: enabled ? () => chooseActivity(row, option.key) : null),
+      ActionChip(label: const Text('Cancel'),
+          onPressed: enabled ? () => chooseActivity(row, 'cancel') : null),
+    ]);
+  }
+
   Future<void> send([String? quick, bool consume = false]) async {
     final text = quick ?? input.text.trim();
     if (text.isEmpty || busy) return;
@@ -277,6 +342,14 @@ class _CrewChatState extends State<CrewChat> {
       return;
     }
     final mode = quick == null ? request : null;
+    if (quick == null && mode == null && messages.isNotEmpty) {
+      final latest = messages.first;
+      final draft = latest['draft'] as String?;
+      if (latest['decision'] == null && draft?.startsWith('activity-earlier:') == true) {
+        await chooseActivity(latest, text.toLowerCase() == 'cancel' ? 'cancel' : 'time', enteredTime: text);
+        return;
+      }
+    }
     final response = text.trim().toLowerCase().replaceFirst(RegExp(r'[.!?]+$'), '').replaceAll('’', "'");
     final choice = const {
       'daily': 'daily', 'every day': 'daily', 'repeat daily': 'daily',
@@ -442,6 +515,9 @@ class _CrewChatState extends State<CrewChat> {
                           ),
                         ),
                       )
+                    else if ((row['draft'] as String).startsWith('activity-'))
+                      activityChoices(row, !busy && !failed && request == null && repeatRow == null &&
+                          messages.isNotEmpty && messages.first['id'] == row['id'])
                     else if ((row['draft'] as String).startsWith('activity:'))
                       repeatChoices(row, !busy && request == null && repeatRow == null)
                     else
@@ -501,7 +577,8 @@ class _CrewChatState extends State<CrewChat> {
                 await context.push('/settings');
               } else if (choice == 'voice') {
                 setState(() => _readAloud = true);
-                await _speak('', next:true);
+                 _saveSpeechPreference();
+                 await _speak('', next:true);
               } else if (choice == 'call') {
                 await _stopSpeech();
                 await SoundService().playCrowCaw();
@@ -570,40 +647,6 @@ class _CrewChatState extends State<CrewChat> {
                     IconButton(tooltip:'Cancel', onPressed: locked ? null : () => setState(finishMode),
                         icon:const Icon(Icons.close)),
                   ])
-                else
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    child: Row(
-                      children: [
-                          ValueListenableBuilder<TextEditingValue>(
-                            valueListenable: input,
-                            builder: (_, value, child) {
-                              final name = value.text.trim();
-                              if (name.isEmpty || name.startsWith('@') || DayContext.accepts(name) ||
-                                  ActivityCommand.parse(name) != null ||
-                                  CrewLanguage.parse(name, DateTime.now()) != null ||
-                                  CrewLanguage.agenda(name) != null) {
-                                return const SizedBox.shrink();
-                              }
-                              return Row(children: [
-                                ActionChip(
-                                  label: const Text('✓ Done now'),
-                                  onPressed: locked ? null : () => send('Log $name', true),
-                                ),
-                                const SizedBox(width: 8),
-                                if (active == null)
-                                  ActionChip(
-                                    label: const Text('▶ Start timer'),
-                                    onPressed: locked ? null : () => send('Start $name', true),
-                                  ),
-                                const SizedBox(width: 8),
-                              ]);
-                            },
-                          ),
-                      ],
-                    ),
-                  ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(14, 6, 14, 12),
                   child: Row(
