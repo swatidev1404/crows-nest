@@ -13,7 +13,8 @@ import 'database_service.dart';
 /// Only present in the optional voice-enabled Lab APK. No network I/O.
 class KittenVoice {
   static const enabled = true;
-  static const maleSpeakers = [0, 2, 4, 6];
+  // Speaker 2 had the lowest estimated median pitch in our local greeting test.
+  static const maleSpeakers = [2, 0, 4, 6];
   final _player = AudioPlayer();
   Future<String>? _assets;
   int _generation = 0;
@@ -41,7 +42,7 @@ class KittenVoice {
       await _player.stop();
       final path = await (_assets ??= _prepare());
       final db = DatabaseService();
-      var sid = int.tryParse(await db.getSetting('redscarf_kitten_sid') ?? '') ?? 0;
+      var sid = int.tryParse(await db.getSetting('redscarf_kitten_sid') ?? '') ?? maleSpeakers.first;
       if (!maleSpeakers.contains(sid)) sid = maleSpeakers.first;
       if (next) {
         sid = maleSpeakers[(maleSpeakers.indexOf(sid) + 1) % maleSpeakers.length];
