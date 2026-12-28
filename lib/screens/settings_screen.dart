@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/theme_provider.dart';
 import 'device_backup.dart';
+import '../services/gemma_planner.dart';
+import 'gemma_settings.dart';
 import '../services/voice_cache.dart';
 import 'export_import_dialog.dart';
 
@@ -48,6 +50,7 @@ class SettingsScreen extends StatelessWidget {
             },
           ),
           const Divider(),
+          if (GemmaPlanner.supported) const GemmaSettings(),
           const _VoiceStorage(),
           const ExpansionTile(
             tilePadding: EdgeInsets.zero,
