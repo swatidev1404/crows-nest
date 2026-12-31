@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../services/reminders.dart';
+import 'reminder_settings.dart';
 import '../providers/theme_provider.dart';
 import 'device_backup.dart';
 import '../services/voice_cache.dart';
@@ -49,6 +51,7 @@ class SettingsScreen extends StatelessWidget {
           ),
           const Divider(),
           const _VoiceStorage(),
+          if (Reminders.supported) const ReminderSettings(),
           const ExpansionTile(
             tilePadding: EdgeInsets.zero,
             title: Text('Day Context'),

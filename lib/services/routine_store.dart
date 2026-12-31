@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:sqflite/sqflite.dart';
+import 'reminders.dart';
 
 import '../scheduling/recurrence.dart';
 import '../scheduling/planner.dart';
@@ -78,6 +79,7 @@ class RoutineStore {
   Future<void> _write(CalendarRoutine r, bool stop) async {
     final db = await DatabaseService().database;
     await db.transaction((txn) => writeIn(txn, r, stop: stop));
+    await Reminders.refresh(ask: !stop);
   }
 
   Future<void> writeIn(
@@ -239,5 +241,6 @@ class RoutineStore {
       'outcome': result.kind.name,
       'recordedAt': result.at.toUtc().toIso8601String(),
     }, conflictAlgorithm: ConflictAlgorithm.abort);
+    await Reminders.refresh();
   }
 }

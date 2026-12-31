@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:intl/intl.dart';
 import 'package:sqflite/sqflite.dart';
+import 'reminders.dart';
 
 import 'activity_log.dart';
 import 'crew_language.dart';
@@ -296,7 +297,7 @@ class CrewStore {
     required int minute, required int duration, Set<int> weekdays = const {},
   }) async {
     final db = await _db.database;
-    return db.transaction((tx) async {
+    final decision = await db.transaction((tx) async {
       final now = DateTime.now();
       final skip = choice == 'later' || choice == 'never';
       var label = choice == 'never' ? 'Won’t ask again.' : 'Just logged.';
@@ -327,6 +328,8 @@ class CrewStore {
       }, conflictAlgorithm: ConflictAlgorithm.replace);
       return label;
     });
+    if (choice != 'later' && choice != 'never') await Reminders.refresh(ask: true);
+    return decision;
   }
 
   Future<void> decide(MessageRow row, bool save) async {
@@ -352,5 +355,6 @@ class CrewStore {
         await _routines.writeIn(tx, draft);
       }
     });
+    if (save) await Reminders.refresh(ask: true);
   }
 }

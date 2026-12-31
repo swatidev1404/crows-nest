@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:sqflite/sqflite.dart';
+import 'reminders.dart';
 import 'package:path/path.dart';
 import 'package:crows_nest/models/block.dart';
 import 'package:crows_nest/models/task.dart';
@@ -262,7 +263,9 @@ class DatabaseService {
   // CRUD for Blocks
   Future<int> insertBlock(Block block) async {
     final db = await database;
-    return await db.insert('blocks', block.toMap());
+    final id = await db.insert('blocks', block.toMap());
+    await Reminders.refresh(ask: true);
+    return id;
   }
 
   Future<List<Block>> getBlocksForDate(DateTime date) async {
@@ -284,11 +287,13 @@ class DatabaseService {
   Future<void> updateBlock(Block block) async {
     final db = await database;
     await db.update('blocks', block.toMap(), where: 'id = ?', whereArgs: [block.id]);
+    await Reminders.refresh();
   }
 
   Future<void> deleteBlock(int id) async {
     final db = await database;
     await db.delete('blocks', where: 'id = ?', whereArgs: [id]);
+    await Reminders.refresh();
   }
 
   // CRUD for Tasks
@@ -563,6 +568,7 @@ class DatabaseService {
         throw const FormatException('Broken references in backup.');
       }
     });
+    await Reminders.refresh();
   }
 
   // Complete JSON Data Import
@@ -662,6 +668,7 @@ class DatabaseService {
       summary['app_settings'] = await insertRows('app_settings', data['app_settings']);
     });
 
+    await Reminders.refresh();
     return summary;
   }
 }

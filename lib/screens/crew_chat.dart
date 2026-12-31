@@ -5,7 +5,9 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import 'calendar_screen.dart';
+import 'reminder_settings.dart';
 import '../services/sound_service.dart';
+import '../services/reminders.dart';
 import '../services/activity_log.dart';
 import '../services/crew_language.dart';
 import '../services/crew_store.dart';
@@ -23,6 +25,7 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
   int _speechToken = 0;
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && widget.store == null) Reminders.refresh();
     if (state != AppLifecycleState.resumed && _readAloud) _stopSpeech();
   }
   late final store = widget.store ?? CrewStore();
@@ -94,6 +97,7 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
   Future<void> _openingAudio() async {
     if (_openingPlayed || kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     _openingPlayed = true;
+    Reminders.refresh();
     try {
       final value = await DatabaseService().getSetting('crew_read_aloud');
       if (!mounted) return;
@@ -267,6 +271,7 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
         final i = messages.indexWhere((m) => m['id'] == row['id']);
         if (i >= 0) messages[i] = {...row, 'decision': label};
       });
+      if (choice != 'later' && choice != 'never') reminderFeedback();
       _speak(label);
     } on FormatException catch (error) {
       notice(error.message);
@@ -405,12 +410,30 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
     }
   }
 
+  void reminderFeedback() {
+    if (!Reminders.supported || widget.store != null) return;
+    final status = Reminders.status.value;
+    // The permission card has its own actions and respects today's dismissal.
+    if (status != null && status.enabled) return;
+    final warning = status == null ? 'Could not set an alarm.' : status.warning;
+    if (warning == null) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text('Saved. $warning'),
+        action: SnackBarAction(label: 'Settings', onPressed: () {
+          if (mounted) context.push('/settings');
+        }),
+      ));
+  }
+
   Future<void> decide(MessageRow row, bool save) async {
     if (busy) return;
     setState(() => busy = true);
     try {
       await store.decide(row, save);
       if (!mounted) return;
+      if (save) reminderFeedback();
       _speak(save ? 'Saved to calendar.' : 'Cancelled.');
       setState(() {
         final i = messages.indexOf(row);
@@ -623,6 +646,8 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
             constraints: const BoxConstraints(maxWidth: 800),
             child: Column(
               children: [
+                if (Reminders.supported && widget.store == null)
+                  const ReminderPermissionCard(),
                 activityControls(locked),
                 if (busy)
                   const LinearProgressIndicator(minHeight: 2)

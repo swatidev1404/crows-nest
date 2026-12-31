@@ -12,6 +12,15 @@ class MainActivity : FlutterActivity() {
     private val backups by lazy { BackupFiles(this) }
     private val speaker by lazy { CrewSpeaker(applicationContext) }
 
+    private val reminders by lazy { ReminderChannel(this) }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        reminders.permissionResult(requestCode)
+    }
+
     override fun onPause() {
         speaker.stop()
         super.onPause()
@@ -23,6 +32,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         backups.attach(MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "crows_nest/backup"))
+        reminders.attach(MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "crows_nest/reminders"))
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "crows_nest/voice")
             .setMethodCallHandler { call, result ->
                 when {
@@ -78,6 +88,7 @@ class MainActivity : FlutterActivity() {
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         backups.finish(null)
+        reminders.detach()
         speaker.close()
         pending?.success(null)
         pending = null
