@@ -17,6 +17,7 @@ internal class ReminderChannel(private val activity: Activity) {
     private val main = Handler(Looper.getMainLooper())
     private val reminders = Reminders(context)
     private val request = 4831
+    private var preview: ReminderVoice? = null
     private var waiting: MethodChannel.Result? = null
 
     fun attach(channel: MethodChannel) {
@@ -42,10 +43,22 @@ internal class ReminderChannel(private val activity: Activity) {
                     reminders.prefs.edit().putString("dismissed", LocalDate.now().toString()).apply()
                     update(result)
                 }
-                "exact", "notifications" -> {
+                "testSpeech" -> {
+                    preview?.complete("stopped")
+                    preview = ReminderVoice(context, "This is Redscarf. Your reminder voice is on.", test = true) {
+                        preview = null
+                        result.success(it)
+                    }
+                }
+                "exact", "notifications", "channel", "tts" -> {
                     val pkg = Uri.parse("package:${context.packageName}")
                     val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)
                     val intent = when {
+                        call.method == "tts" -> Intent("com.android.settings.TTS_SETTINGS")
+                        call.method == "channel" && Build.VERSION.SDK_INT >= 26 ->
+                            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                .putExtra(Settings.EXTRA_CHANNEL_ID, Reminders.CHANNEL)
                         call.method == "exact" && Build.VERSION.SDK_INT >= 31 ->
                             Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkg)
                         Build.VERSION.SDK_INT >= 26 ->
@@ -58,7 +71,7 @@ internal class ReminderChannel(private val activity: Activity) {
                         result.success(null)
                     } catch (_: RuntimeException) {
                         try {
-                            activity.startActivity(details)
+                            activity.startActivity(if (call.method == "tts") Intent(Settings.ACTION_SETTINGS) else details)
                             result.success(null)
                         } catch (_: RuntimeException) {
                             result.error("settings", "Open Android settings manually", null)
@@ -78,6 +91,7 @@ internal class ReminderChannel(private val activity: Activity) {
     }
 
     fun detach() {
+        preview?.complete("stopped")
         waiting?.success(null)
         waiting = null
     }
@@ -88,10 +102,7 @@ internal class ReminderChannel(private val activity: Activity) {
                 val status = reminders.refresh()
                 main.post {
                     status.speech?.let { line ->
-                        var voice: ReminderVoice? = null
-                        fun stop() { voice?.close() }
-                        voice = ReminderVoice(context, line, ::stop)
-                        main.postDelayed({ stop() }, 8_500L)
+                        ReminderVoice(context, line) { }
                     }
                     result?.success(status.data)
                 }

@@ -8,7 +8,6 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -29,7 +28,7 @@ class ReminderReceiver : BroadcastReceiver() {
         fun finish() {
             if (finished) return
             finished = true
-            voice?.close()
+            voice?.complete("timeout")
             if (lock.isHeld) lock.release()
             pending.finish()
         }
@@ -48,7 +47,7 @@ class ReminderReceiver : BroadcastReceiver() {
             main.post {
                 if (!finished) {
                     if (line == null) finish()
-                    else voice = ReminderVoice(context.applicationContext, line, ::finish)
+                    else voice = ReminderVoice(context.applicationContext, line) { finish() }
                 }
             }
         }
@@ -117,16 +116,14 @@ internal class Reminders(private val context: Context) {
         val exact = schedule(next)
         prefs.edit().putLong("next", next).commit()
         val data = mapOf("enabled" to enabled, "allowed" to allowed, "speak" to speak,
+            "speechBlock" to ReminderVoice.blocker(context),
+            "lastSpeech" to prefs.getString("lastSpeech", "").orEmpty(),
             "exact" to exact, "next" to next, "upcoming" to (plan.next != 0L),
             "dismissed" to (prefs.getString("dismissed", null) == LocalDate.now().toString()))
         if (!allowed || plan.due.isEmpty()) return ReminderStatus(data)
         val summary = plan.due.joinToString(" • ", limit = 12).take(3000)
         post(summary, plan.now)
-        val audio = context.getSystemService(AudioManager::class.java)
-        val audible = speak && audio.ringerMode == AudioManager.RINGER_MODE_NORMAL &&
-            notices.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL &&
-            (Build.VERSION.SDK_INT < 26 || notices.getNotificationChannel(CHANNEL).sound != null)
-        return ReminderStatus(data, if (audible) "Time for ${summary.take(90)}" else null)
+        return ReminderStatus(data, if (speak) "Time for ${summary.take(90)}" else null)
     }
 
     @Suppress("DEPRECATION")

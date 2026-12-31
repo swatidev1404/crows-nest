@@ -123,4 +123,63 @@ void main() {
       expect(find.byType(Card), findsNothing);
     },
   );
+
+  testWidgets('A muted channel has a shortcut in chat and in voice settings', (
+    tester,
+  ) async {
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(Reminders.channel, (call) async {
+      calls.add(call.method);
+      if (call.method == 'channel') return null;
+      return {
+        'enabled': true,
+        'allowed': true,
+        'exact': true,
+        'speak': true,
+        'upcoming': true,
+        'next': 0,
+        'speechBlock': 'channel',
+      };
+    });
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: ReminderSettings())),
+    );
+    await tester.pumpAndSettle();
+    expect(Reminders.status.value?.missingPermission, 'channel');
+    await tester.tap(find.text('Reminder sound settings'));
+    await tester.pumpAndSettle();
+    expect(calls.last, 'channel');
+  });
+
+  testWidgets('Speech test shows offline voice failures and can be retried', (
+    tester,
+  ) async {
+    var count = 0;
+    messenger.setMockMethodCallHandler(Reminders.channel, (call) async {
+      if (call.method == 'testSpeech') {
+        expect(call.arguments, isNull);
+        return count++ == 0 ? 'voice' : 'done';
+      }
+      return {
+        'enabled': true,
+        'allowed': true,
+        'exact': true,
+        'speak': true,
+        'next': 0,
+        'lastSpeech': 'volume',
+      };
+    });
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: ReminderSettings())),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Turn up media volume'), findsOneWidget);
+    await tester.tap(find.text('Test reminder voice'));
+    await tester.pumpAndSettle();
+    expect(find.text('Speech settings'), findsOneWidget);
+    await tester.tap(find.text('Test reminder voice'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Android finished playback'), findsOneWidget);
+    expect(find.text('Speech settings'), findsNothing);
+  });
 }

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 class ReminderStatus {
   final bool enabled, allowed, exact, speak, upcoming, dismissed;
   final DateTime? next;
+  final String speechBlock, lastSpeech;
 
   ReminderStatus(Map<String, dynamic> data)
     : enabled = data['enabled'] == true,
@@ -12,6 +13,8 @@ class ReminderStatus {
       dismissed = data['dismissed'] == true,
       exact = data['exact'] == true,
       speak = data['speak'] == true,
+      speechBlock = data['speechBlock'] as String? ?? '',
+      lastSpeech = data['lastSpeech'] as String? ?? '',
       next = data['next'] == 0
           ? null
           : DateTime.fromMillisecondsSinceEpoch(data['next'] as int);
@@ -20,6 +23,7 @@ class ReminderStatus {
     if (!enabled || !upcoming || dismissed) return null;
     if (!allowed) return 'notifications';
     if (!exact) return 'exact';
+    if (speak && speechBlock == 'channel') return 'channel';
     return null;
   }
 

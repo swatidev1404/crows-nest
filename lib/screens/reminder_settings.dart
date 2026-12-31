@@ -14,6 +14,7 @@ class _ReminderSettingsState extends State<ReminderSettings>
     with WidgetsBindingObserver {
   ReminderStatus? status;
   bool busy = false;
+  String? testResult;
   int generation = 0;
 
   @override
@@ -36,7 +37,10 @@ class _ReminderSettingsState extends State<ReminderSettings>
 
   Future<void> update({bool? enabled, bool? speak}) async {
     final request = ++generation;
-    setState(() => busy = true);
+    setState(() {
+      busy = true;
+      testResult = null;
+    });
     final value = await Reminders.refresh(
       ask: enabled == true,
       enabled: enabled,
@@ -48,6 +52,48 @@ class _ReminderSettingsState extends State<ReminderSettings>
       busy = false;
     });
   }
+
+  Future<void> testVoice() async {
+    final request = ++generation;
+    setState(() {
+      busy = true;
+      testResult = 'testing';
+    });
+    String? result;
+    try {
+      result = await Reminders.channel.invokeMethod<String>('testSpeech');
+    } on PlatformException {
+      result = 'error';
+    } on MissingPluginException {
+      result = 'error';
+    }
+    if (!mounted || request != generation) return;
+    setState(() {
+      busy = false;
+      testResult = result ?? 'error';
+    });
+  }
+
+  String explain(String code) => switch (code) {
+    'off' => 'Turn on spoken reminders first.',
+    'notifications' => 'Android notifications are blocked.',
+    'dnd' => 'Do Not Disturb or an interruption filter is blocking speech.',
+    'ringer' => 'Switch your phone from silent or vibrate to sound mode.',
+    'channel' =>
+      'Scheduled reminders are silent. Choose Alerting and select a sound.',
+    'volume' => 'Turn up media volume, then test again.',
+    'voice' =>
+      'Install an offline English voice in Android text-to-speech settings.',
+    'engine' => 'Android could not start its text-to-speech engine.',
+    'timeout' =>
+      'The speech engine took too long. Try a shorter reminder or another offline voice.',
+    'stopped' => 'Playback was interrupted.',
+    'testing' => 'Testing the reminder voice…',
+    'done' =>
+      'Android finished playback. If you heard nothing, check media volume and Bluetooth output.',
+    _ =>
+      'Speech failed. Check the Android text-to-speech engine and try again.',
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -64,6 +110,10 @@ class _ReminderSettingsState extends State<ReminderSettings>
     }
     final next = value.next;
     final active = value.enabled && value.allowed;
+    final code =
+        testResult ??
+        (value.speechBlock.isNotEmpty ? value.speechBlock : value.lastSpeech);
+    final previous = testResult == null && value.speechBlock.isEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -96,11 +146,34 @@ class _ReminderSettingsState extends State<ReminderSettings>
           contentPadding: EdgeInsets.zero,
           title: const Text('Speak reminders aloud'),
           subtitle: const Text(
-            'Reads task names even when locked. Uses an offline English voice. Silent mode and Do Not Disturb mute speech.',
+            'Reads task names even when locked. Uses media volume and an offline English voice. Silent mode, vibrate and Do Not Disturb mute speech.',
           ),
           value: value.speak,
           onChanged: busy || !active ? null : (v) => update(speak: v),
         ),
+        if (active && value.speak) ...[
+          if (code.isNotEmpty)
+            Text("${previous ? 'Last reminder · ' : ''}${explain(code)}"),
+          Wrap(
+            children: [
+              TextButton.icon(
+                onPressed: busy ? null : testVoice,
+                icon: const Icon(Icons.volume_up_outlined),
+                label: const Text('Test reminder voice'),
+              ),
+              if (code == 'channel')
+                TextButton(
+                  onPressed: () => _open(context, 'channel'),
+                  child: const Text('Reminder sound settings'),
+                ),
+              if (const {'engine', 'voice', 'error', 'timeout'}.contains(code))
+                TextButton(
+                  onPressed: () => _open(context, 'tts'),
+                  child: const Text('Speech settings'),
+                ),
+            ],
+          ),
+        ],
       ],
     );
   }
@@ -129,6 +202,7 @@ class ReminderPermissionCard extends StatelessWidget {
       final setting = value?.missingPermission;
       if (setting == null) return const SizedBox.shrink();
       final blocked = setting == 'notifications';
+      final muted = setting == 'channel';
       return Card(
         color: Theme.of(context).colorScheme.secondaryContainer,
         child: Row(
@@ -144,11 +218,15 @@ class ReminderPermissionCard extends StatelessWidget {
                       Text(
                         blocked
                             ? 'I need notification access to remind you.'
+                            : muted
+                            ? 'Android muted reminder speech.'
                             : 'Your reminders may arrive late.',
                       ),
                       Text(
                         blocked
                             ? 'Allow notifications'
+                            : muted
+                            ? 'Reminder sound settings'
                             : 'Allow Alarms & reminders',
                         style: const TextStyle(
                           fontWeight: FontWeight.bold,
