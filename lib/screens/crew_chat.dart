@@ -28,7 +28,10 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
   int _speechToken = 0;
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && widget.store == null) Reminders.refresh();
+    if (state == AppLifecycleState.resumed) {
+      if (widget.store == null) Reminders.refresh();
+      _onChatVisible();
+    }
     if (state != AppLifecycleState.resumed && _readAloud) _stopSpeech();
   }
   late final store = widget.store ?? CrewStore();
@@ -39,6 +42,49 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
   final messages = <MessageRow>[];
   bool busy = false, failed = false, more = false;
   int generation = 0;
+
+  // Daily hellos are visible in history but must never displace a pending
+  // time, repeat or activity prompt as the last actionable message.
+  MessageRow? get latestTurn =>
+      messages.where((m) => m['sender'] != 'greeting').firstOrNull;
+
+  bool _checking = false;
+  DateTime? _checkedDay;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (ModalRoute.isCurrentOf(context) == true) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _onChatVisible());
+    }
+  }
+
+  Future<void> _onChatVisible() async {
+    final now = DateTime.now();
+    if (!mounted || busy || failed || _checking ||
+        DateUtils.isSameDay(now, _checkedDay) ||
+        ModalRoute.of(context)?.isCurrent != true ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+    _checking = true;
+    try {
+      final row = await store.openChat(now);
+      if (!mounted) return;
+      _checkedDay = now;
+      if (row != null && !messages.any((m) => m['id'] == row['id'])) {
+        final index = messages.indexWhere((m) => (m['id'] as int) < (row['id'] as int));
+        setState(() => messages.insert(index == -1 ? messages.length : index, row));
+        if (messages.first == row && scroll.hasClients) scroll.jumpTo(0);
+      }
+      if (widget.store == null) {
+        await _openingAudio(row != null && messages.first['id'] == row['id']
+            ? row['body'] as String : null);
+      }
+    } catch (_) {
+      // A failed optional greeting should never lock the composer.
+    } finally {
+      _checking = false;
+    }
+  }
 
   @override
   void initState() {
@@ -84,11 +130,13 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
         more = rows.length == CrewStore.pageSize;
       });
       if (!older && scroll.hasClients) scroll.jumpTo(0);
-      if (!older && widget.store == null) _openingAudio();
     } catch (_) {
       if (mounted && token == generation) setState(() => failed = true);
     } finally {
-      if (mounted && token == generation) setState(() => busy = false);
+      if (mounted && token == generation) {
+        setState(() => busy = false);
+        if (!older) _onChatVisible();
+      }
     }
   }
 
@@ -97,8 +145,12 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
   bool _openingPlayed = false;
   bool _speechChoiceMade = false;
 
-  Future<void> _openingAudio() async {
-    if (_openingPlayed || kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+  Future<void> _openingAudio(String? greeting) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    if (_openingPlayed) {
+      if (greeting != null && !busy) await _speak(greeting);
+      return;
+    }
     _openingPlayed = true;
     Reminders.refresh();
     try {
@@ -107,7 +159,11 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
       if (!_speechChoiceMade) setState(() => _readAloud = value != 'false');
       if (ModalRoute.of(context)?.isCurrent == true &&
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
-        await SoundService().playOpeningCaw();
+        if (greeting != null && _readAloud) {
+          if (!busy) await _speak(greeting);
+        } else {
+          await SoundService().playOpeningCaw();
+        }
       }
     } catch (_) {
       // The optional sound must not block chat.
@@ -361,8 +417,11 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
     ]);
   }
 
-  bool get pendingTime => messages.isNotEmpty && messages.first['decision'] == null &&
-      '${messages.first['draft']}'.startsWith('activity-earlier:');
+  bool get pendingTime {
+    final turn = latestTurn;
+    return turn != null && turn['decision'] == null &&
+        '${turn['draft']}'.startsWith('activity-earlier:');
+  }
 
   bool get commandsAvailable => request == null && repeatRow == null && !pendingTime;
 
@@ -447,8 +506,8 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
       return;
     }
     final mode = quick == null ? request : null;
-    if (quick == null && mode == null && messages.isNotEmpty) {
-      final latest = messages.first;
+    final latest = latestTurn;
+    if (quick == null && mode == null && latest != null) {
       final draft = latest['draft'] as String?;
       if (latest['decision'] == null && draft?.startsWith('activity-earlier:') == true) {
         await chooseActivity(latest, text.toLowerCase() == 'cancel' ? 'cancel' : 'time', enteredTime: text);
@@ -461,11 +520,10 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
       'weekdays': 'weekdays', 'just today': 'later', 'no': 'later',
       "don't ask again": 'never', 'custom': 'custom',
     }[response];
-    if (mode == null && choice != null && messages.isNotEmpty) {
-      final latest = messages.first;
+    if (mode == null && choice != null && latest != null) {
       if (latest['decision'] == null && '${latest['draft']}'.startsWith('activity:')) {
         await chooseRepeat(latest, choice);
-        if (mounted && messages.isNotEmpty && messages.first['decision'] != null) {
+        if (mounted && latestTurn?['decision'] != null) {
           input.clear();
         }
         return;
@@ -572,15 +630,21 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
             avatar(radius: 44),
             const SizedBox(height: 16),
             Text(
-              'What are we doing now?',
+              'Hey, I’m Redscarf! What should I call you?',
               textAlign: TextAlign.center,
               style: theme.textTheme.headlineSmall?.copyWith(
                 fontWeight: FontWeight.bold,
               ),
             ),
             const SizedBox(height: 10),
+            FilledButton.tonalIcon(
+              onPressed: () => fillCommand('/name '),
+              icon: const Icon(Icons.waving_hand_outlined),
+              label: const Text('Tell Redscarf my name'),
+            ),
+            const SizedBox(height: 10),
             const Text(
-              'Try “Start reading” or type / for commands.',
+              'Or jump right in. Try “Start reading” or type / for commands.',
               textAlign: TextAlign.center,
             ),
           ],
@@ -640,7 +704,7 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
                       )
                     else if ((row['draft'] as String).startsWith('activity-'))
                       activityChoices(row, !busy && !failed && request == null && repeatRow == null &&
-                          messages.isNotEmpty && messages.first['id'] == row['id'])
+                          latestTurn?['id'] == row['id'])
                     else if ((row['draft'] as String).startsWith('activity:'))
                       repeatChoices(row, !busy && request == null && repeatRow == null)
                     else

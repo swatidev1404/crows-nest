@@ -17,9 +17,17 @@ Tap the slash button in an empty chat field or type `/`. Filter the list by typi
 | `/context Work: WFH weekdays` | Set a recurring day label. |
 | `/voice` | Manage chat replies and spoken reminders separately. |
 | `/gemma` | Open local model setup and testing on Android. |
+| `/name Sam` | Save or change the name Redscarf uses. You can also say “Call me Sam”. |
+| `/greetings off` or `/greetings on` | Pause or resume the daily hello. |
 | `/help` | Open the command list. |
 
 Slash commands run locally. An invalid command stays editable. Plain-language messages keep the regular parser and optional Gemma fallback. Opening `/gemma` only checks model status. The Test Gemma button runs the model on a sample.
+
+## Daily greetings
+
+Tell Redscarf your name once to get a greeting right away. After that, Redscarf says hello the first time you open chat each day, using the phone’s local date and time. On January 1, a New Year wish takes the place of the normal hello. Returning from another screen or resuming the app counts as opening chat. There is no background alarm for this.
+
+The greeting appears in chat history and follows the “Read chat replies aloud” switch in `/voice`. Your name, the greeting preference and chat history are stored locally and included in exported backups. Changing your name or turning greetings off keeps previous messages in history.
 
 ## Adding a local command
 

@@ -99,6 +99,18 @@ class SlashRegistry {
     SlashCommand('calendar', 'Open My Day'),
     SlashCommand('voice', 'Manage chat speech and spoken reminders'),
     SlashCommand('gemma', 'Set up or test local AI'),
+    SlashCommand(
+      'name',
+      'Tell Redscarf what to call you',
+      argument: Argument.required,
+      example: 'Sam',
+    ),
+    SlashCommand(
+      'greetings',
+      'Turn daily hellos on or off',
+      argument: Argument.required,
+      example: 'on',
+    ),
     SlashCommand('help', 'Browse commands and examples'),
   ];
 

@@ -16,6 +16,9 @@ class _ChatStore extends CrewStore {
   }
 
   @override
+  Future<MessageRow?> openChat(DateTime now) async => null;
+
+  @override
   Future<Activity?> timer() async => null;
 
   @override

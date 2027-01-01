@@ -25,6 +25,8 @@ class SlashMenu extends StatelessWidget {
     'calendar' => Icons.calendar_month_outlined,
     'log' => Icons.edit_note,
     'status' => Icons.timer_outlined,
+    'name' => Icons.badge_outlined,
+    'greetings' => Icons.waving_hand_outlined,
     'help' => Icons.help_outline,
     _ => Icons.bolt_outlined,
   };
@@ -88,7 +90,9 @@ class SlashMenu extends StatelessWidget {
                             ),
                           ),
                           subtitle: Text(
-                            entering && exact && item.example.isNotEmpty
+                            entering && exact && item.name == 'name'
+                                ? 'Type your name, then tap Send'
+                                : entering && exact && item.example.isNotEmpty
                                 ? 'Try ${item.usage}'
                                 : item.description +
                                       (item.example.isEmpty
@@ -97,7 +101,10 @@ class SlashMenu extends StatelessWidget {
                           ),
                           trailing: const Icon(Icons.north_west, size: 16),
                           onTap: () =>
-                              entering && exact && item.example.isNotEmpty
+                              entering &&
+                                  exact &&
+                                  item.example.isNotEmpty &&
+                                  item.name != 'name'
                               ? onFill(item.usage)
                               : onPick(item),
                         ),

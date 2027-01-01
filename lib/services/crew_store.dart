@@ -7,6 +7,7 @@ import 'reminders.dart';
 import 'activity_log.dart';
 import 'crew_language.dart';
 import 'gemma_planner.dart';
+import 'greetings.dart';
 import 'database_service.dart';
 import 'routine_store.dart';
 import 'day_context.dart';
@@ -29,25 +30,35 @@ class CrewStore {
     return db.rawQuery(
       '''SELECT m.* FROM crew_links l
        JOIN crew_messages m ON m.id=l.messageId
-       WHERE l.member=? AND l.messageId < ? AND m.sender IN ('me','scheduler')
+       WHERE l.member=? AND l.messageId < ? AND m.sender IN ('me','scheduler','greeting')
        ORDER BY l.messageId DESC LIMIT ?''',
       ['scheduler', limit, pageSize],
     );
   }
 
-  Future<void> _append(
+  Future<MessageRow?> openChat(DateTime now) async {
+    final db = await _db.database;
+    return db.transaction<MessageRow?>((tx) async {
+      final body = await Greetings.take(tx, now);
+      if (body == null) return null;
+      return _append(tx, body, greetingAt: now);
+    });
+  }
+
+  Future<MessageRow> _append(
     Transaction tx,
     String body, {
     bool mine = false,
+    DateTime? greetingAt,
     CalendarRoutine? draft,
     String? offer,
     String? actionPrompt,
   }) async {
-    final id = await tx.insert('crew_messages', {
+    final row = <String, Object?>{
       'audience': captainName,
-      'sender': mine ? 'me' : 'scheduler',
+      'sender': mine ? 'me' : greetingAt == null ? 'scheduler' : 'greeting',
       'body': body,
-      'sent': DateTime.now().millisecondsSinceEpoch,
+      'sent': (greetingAt ?? DateTime.now()).millisecondsSinceEpoch,
       'draft': actionPrompt ?? (offer != null ? 'activity:$offer' : draft == null
           ? null
           : jsonEncode({
@@ -58,8 +69,10 @@ class CrewStore {
               'minute': draft.minute,
               'duration': draft.duration,
             })),
-    });
+    };
+    final id = await tx.insert('crew_messages', row);
     await tx.insert('crew_links', {'messageId': id, 'member': 'scheduler'});
+    return {...row, 'id': id};
   }
 
   // Narrow grammar by design. Never send private messages to a remote model.
@@ -185,6 +198,20 @@ class CrewStore {
     final raw = commandFor(text);
     final slash = SlashRegistry.shared.parse(raw);
     final now = DateTime.now();
+    if (selected == null) {
+      final name = slash?.name == 'name' ? slash!.args
+          : slash == null ? Greetings.introduction(raw) : null;
+      final toggle = slash?.name == 'greetings' ? slash!.args : null;
+      if (name != null || toggle != null || Greetings.isHello(raw)) {
+        final db = await _db.database;
+        return db.transaction((tx) async {
+          final reply = await Greetings.reply(tx, raw, now, name: name, toggle: toggle);
+          await _append(tx, text, mine: true);
+          await _append(tx, reply);
+          return reply;
+        });
+      }
+    }
     if (slash != null) {
       if (selected != null || slash.spec.opensPanel) {
         throw const FormatException('Use this command from the main chat.');

@@ -11,6 +11,9 @@ import 'package:flutter_test/flutter_test.dart';
 class _Store extends CrewStore {
   final sent = <String>[];
   @override
+  Future<MessageRow?> openChat(DateTime now) async => null;
+
+  @override
   Future<Activity?> timer() async => null;
   @override
   Future<List<MessageRow>> page({int? before}) async => [];
