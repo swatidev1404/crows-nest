@@ -22,7 +22,6 @@ jobs:
           flutter-version: '3.44.0'
           cache: true
       - run: flutter pub get
-      - run: git diff -- pubspec.lock
       - run: flutter test --reporter expanded
       - name: Compile and run the local alarm planning checks
         run: |
