@@ -10,6 +10,7 @@ import 'gemma_planner.dart';
 import 'database_service.dart';
 import 'routine_store.dart';
 import 'day_context.dart';
+import 'slash_commands.dart';
 const captainName = 'Captain Redscarf';
 const scheduleExample = 'Remind me to read every day at 8 pm for 20 minutes';
 
@@ -67,7 +68,7 @@ class CrewStore {
     caseSensitive: false,
   );
 
-  Future<_Reply> _reply(String command, DateTime now, DateTime? selected, CalendarRoutine? original) async {
+  Future<_Reply> _reply(String command, DateTime now, DateTime? selected, CalendarRoutine? original, {SlashRequest? slash}) async {
     _Reply say(String body, [CalendarRoutine? draft]) => (body: body, draft: draft);
     final agenda = CrewLanguage.agenda(command);
     if (agenda != null && selected == null) {
@@ -104,7 +105,7 @@ class CrewStore {
         ].join('\n'),
       );
     }
-    final parsed = selected == null ? CrewLanguage.parse(command, now)
+    final parsed = slash != null ? slash.schedule(now) : selected == null ? CrewLanguage.parse(command, now)
         : CrewLanguage.onDay(command, selected, original);
     final draft = parsed ?? await GemmaPlanner.propose(command, now);
     if (draft == null) {
@@ -147,8 +148,57 @@ class CrewStore {
     return text.replaceAll(_mention, '').trim();
   }
 
+  Future<String> _exchange(String text, String reply, {DayRoutine? done}) async {
+    final db = await _db.database;
+    await db.transaction((tx) async {
+      if (done != null) await _routines.recordIn(tx, done, complete: true);
+      await _append(tx, text, mine: true);
+      await _append(tx, reply);
+    });
+    if (done != null) await Reminders.refresh();
+    return reply;
+  }
+
+  Future<String> _completeToday(String text, String name, DateTime now) async {
+    final items = await _routines.load(now);
+    final matches = items.where((e) => name.isEmpty ||
+        e.title.toLowerCase().trim() == name.toLowerCase()).toList();
+    final due = matches.where((e) => e.outcome == null && !e.slot.start.isAfter(now)).toList();
+    if (name.isEmpty) {
+      if (due.isEmpty) return _exchange(text, 'No active timer or due tasks. Use /log to record an activity.');
+      return _exchange(text, 'Which task did you finish? Type its name after /done.\n' +
+          due.map((e) => '/done ${e.title}').join('\n'));
+    }
+    if (matches.isEmpty) {
+      throw const FormatException('No matching task today. Check /today or use /log for a separate activity.');
+    }
+    if (due.isEmpty) {
+      throw const FormatException('That task is not due or was already handled. Check /today.');
+    }
+    if (due.length > 1) {
+      throw const FormatException('Several tasks have that name. Choose the right time in /calendar.');
+    }
+    return _exchange(text, 'Completed ${due.single.title}.', done: due.single);
+  }
+
   Future<String> send(String text, {DateTime? selected, CalendarRoutine? original}) async {
-    final command = commandFor(text);
+    final raw = commandFor(text);
+    final slash = SlashRegistry.shared.parse(raw);
+    final now = DateTime.now();
+    if (slash != null) {
+      if (selected != null || slash.spec.opensPanel) {
+        throw const FormatException('Use this command from the main chat.');
+      }
+      final handler = slash.spec.handler;
+      if (handler != null) return _exchange(text, await handler(slash.args, now));
+      if (slash.name == 'done') {
+        final current = await timer();
+        if (current == null || (slash.args.isNotEmpty && current.key != slash.args.toLowerCase())) {
+          return _completeToday(text, slash.args, now);
+        }
+      }
+    }
+    final command = slash?.name ?? raw;
     if (selected == null && DayContext.accepts(command)) {
       await DayContext.save(command, DateTime.now());
       const message = 'Day Context updated. Check My Day.';
@@ -156,11 +206,11 @@ class CrewStore {
       await db.transaction((tx) async { await _append(tx, message); });
       return message;
     }
-    final activity = selected == null ? ActivityCommand.parse(command) : null;
-    final now = DateTime.now();
+    final activity = slash != null ? slash.activity
+        : selected == null ? ActivityCommand.parse(command) : null;
     final db = await _db.database;
     // Query the agenda before opening the write transaction.
-    final plan = activity == null ? await _reply(command, now, selected, original) : null;
+    final plan = activity == null ? await _reply(command, now, selected, original, slash: slash) : null;
     final running = activity != null &&
         (activity.action == ActivityAction.finish || activity.action == ActivityAction.completed)
         ? await ActivityLog.current(db) : null;

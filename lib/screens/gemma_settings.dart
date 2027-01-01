@@ -4,7 +4,8 @@ import 'package:flutter/services.dart';
 import '../services/gemma_planner.dart';
 
 class GemmaSettings extends StatefulWidget {
-  const GemmaSettings({super.key});
+  final bool initiallyExpanded;
+  const GemmaSettings({super.key, this.initiallyExpanded = false});
 
   @override
   State<GemmaSettings> createState() => _GemmaSettingsState();
@@ -90,6 +91,7 @@ class _GemmaSettingsState extends State<GemmaSettings> {
     final busy = operation != null;
     final installed = state == 'enabled' || state == 'disabled';
     return ExpansionTile(
+      initiallyExpanded: widget.initiallyExpanded,
       tilePadding: EdgeInsets.zero,
       title: const Text('Gemma · Local AI'),
       subtitle: Text(switch (state) {

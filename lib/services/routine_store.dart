@@ -215,6 +215,12 @@ class RoutineStore {
   }
 
   Future<void> record(DayRoutine entry, {required bool complete}) async {
+    final db = await DatabaseService().database;
+    await db.transaction((tx) => recordIn(tx, entry, complete: complete));
+    await Reminders.refresh();
+  }
+
+  Future<void> recordIn(Transaction tx, DayRoutine entry, {required bool complete}) async {
     final now = DateTime.now();
     final slot = entry.slot;
     if (entry.outcome != null || now.isBefore(slot.start)) {
@@ -230,9 +236,8 @@ class RoutineStore {
       engine.skip(id);
     }
     final result = engine.history.last;
-    final db = await DatabaseService().database;
     // The day/series primary key prevents a stale view overwriting history.
-    await db.insert('routine_results', {
+    await tx.insert('routine_results', {
       'day': dayKey(slot.start),
       'series': id,
       'title': entry.title,
@@ -241,6 +246,5 @@ class RoutineStore {
       'outcome': result.kind.name,
       'recordedAt': result.at.toUtc().toIso8601String(),
     }, conflictAlgorithm: ConflictAlgorithm.abort);
-    await Reminders.refresh();
   }
 }

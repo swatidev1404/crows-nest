@@ -54,6 +54,11 @@ android {
             applicationId = "com.example.crows_nest.gemmalab"
             resValue("string", "app_name", "Crows Nest Gemma Lab")
         }
+        create("commands") {
+            dimension = "environment"
+            applicationId = "com.example.crows_nest.commands"
+            resValue("string", "app_name", "Crew Commands Lab")
+        }
         create("kids") {
             dimension = "environment"
             applicationId = "com.example.crows_nest.kids"

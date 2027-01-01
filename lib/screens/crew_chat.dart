@@ -5,6 +5,9 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import 'calendar_screen.dart';
+import 'gemma_settings.dart';
+import 'slash_menu.dart';
+import '../services/slash_commands.dart';
 import 'reminder_settings.dart';
 import '../services/sound_service.dart';
 import '../services/reminders.dart';
@@ -358,9 +361,87 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
     ]);
   }
 
+  bool get pendingTime => messages.isNotEmpty && messages.first['decision'] == null &&
+      '${messages.first['draft']}'.startsWith('activity-earlier:');
+
+  bool get commandsAvailable => request == null && repeatRow == null && !pendingTime;
+
+  void fillCommand(String text) {
+    input.value = TextEditingValue(text: text,
+        selection: TextSelection.collapsed(offset: text.length));
+    focus.requestFocus();
+  }
+
+  void pickCommand(SlashCommand spec) {
+    if (busy || failed) return;
+    fillCommand('/${spec.name}${spec.argument == Argument.none ? "" : " "}');
+    if (spec.opensPanel) send();
+  }
+
+  Future<void> commandPanel(String name) async {
+    if (name == 'help') {
+      fillCommand('/');
+      return;
+    }
+    input.clear();
+    focus.unfocus();
+    if (name == 'calendar') return openDay();
+    if (!Reminders.supported) {
+      notice('This command needs the Android app.');
+      return;
+    }
+    if (_readAloud) _stopSpeech();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheet) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20,0,20,20),
+          child: name == 'gemma'
+              ? const GemmaSettings(initiallyExpanded: true)
+              : StatefulBuilder(builder: (context, repaint) => Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Read chat replies aloud'),
+                      value: _readAloud,
+                      onChanged: (_) {
+                        _toggleSpeech();
+                        repaint(() {});
+                      },
+                    ),
+                    const Divider(),
+                    const ReminderSettings(),
+                  ],
+                )),
+        ),
+      ),
+    );
+  }
+
   Future<void> send([String? quick, bool consume = false]) async {
     final text = quick ?? input.text.trim();
     if (text.isEmpty || busy) return;
+    if (quick == null && text.startsWith('/')) {
+      if (!commandsAvailable) {
+        notice('Finish or cancel the current entry before using commands.');
+        return;
+      }
+      if (text == '/') {
+        fillCommand('/');
+        return;
+      }
+      try {
+        final slash = SlashRegistry.shared.parse(text)!;
+        if (slash.spec.opensPanel) return commandPanel(slash.name);
+      } on FormatException catch (error) {
+        notice(error.message);
+        return;
+      }
+    }
     if (quick == null && repeatRow != null) {
       await chooseRepeat(repeatRow!, 'custom', text);
       return;
@@ -499,7 +580,7 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
             ),
             const SizedBox(height: 10),
             const Text(
-              'Try “Start reading” or “Drank water”.',
+              'Try “Start reading” or type / for commands.',
               textAlign: TextAlign.center,
             ),
           ],
@@ -654,7 +735,8 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
                 else
                   const Divider(height: 2),
                 Expanded(
-                  child: failed
+                  child: Stack(fit: StackFit.expand, children: [
+                  failed
                       ? Center(
                           child: TextButton(
                             onPressed: () => load(),
@@ -682,6 +764,9 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
                                   child: bubble(messages[i]),
                                 ),
                         ),
+                  if (!locked && commandsAvailable)
+                    SlashMenu(controller: input, onPick: pickCommand, onFill: fillCommand),
+                  ]),
                 ),
                 if (request != null || repeatRow != null)
                   Row(children: [
@@ -706,6 +791,26 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
                           onSubmitted: (_) => send(),
                           decoration: InputDecoration(
                             hintText: request != null ? 'Read at 7 pm' : repeatRow != null ? 'Days and time' : 'Message Redscarf',
+                            prefixIcon: !commandsAvailable ? null : ValueListenableBuilder<TextEditingValue>(
+                              valueListenable: input,
+                              builder: (_, value, child) {
+                                final open = value.text.trimLeft().startsWith('/');
+                                return IconButton(
+                                  tooltip: open ? 'Close commands' : 'Slash commands',
+                                  onPressed: locked ? null : () {
+                                    if (open) {
+                                      fillCommand('');
+                                    } else if (input.text.isEmpty) {
+                                      fillCommand('/');
+                                    } else {
+                                      notice('Send or clear your draft first. Type / for commands.');
+                                    }
+                                  },
+                                  icon: open ? const Icon(Icons.close) : const Text('/',
+                                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+                                );
+                              },
+                            ),
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(24),
                             ),
