@@ -4,6 +4,8 @@ import '../services/reminders.dart';
 import 'reminder_settings.dart';
 import '../providers/theme_provider.dart';
 import 'device_backup.dart';
+import '../services/gemma_planner.dart';
+import 'gemma_settings.dart';
 import '../services/voice_cache.dart';
 import 'export_import_dialog.dart';
 
@@ -50,6 +52,7 @@ class SettingsScreen extends StatelessWidget {
             },
           ),
           const Divider(),
+          if (GemmaPlanner.supported) const GemmaSettings(),
           const _VoiceStorage(),
           if (Reminders.supported) const ReminderSettings(),
           const ExpansionTile(

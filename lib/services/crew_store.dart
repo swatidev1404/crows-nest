@@ -6,6 +6,7 @@ import 'reminders.dart';
 
 import 'activity_log.dart';
 import 'crew_language.dart';
+import 'gemma_planner.dart';
 import 'database_service.dart';
 import 'routine_store.dart';
 import 'day_context.dart';
@@ -83,8 +84,9 @@ class CrewStore {
       final items = await _routines.load(date);
       const label = 'routines';
       final activities = await ActivityLog.day(date);
-      if (items.isEmpty && activities.isEmpty)
+      if (items.isEmpty && activities.isEmpty) {
         return say('No $label for ${DateFormat.MMMd().format(date)}.');
+      }
       return say(
         [
           '${DateFormat.MMMd().format(date)} · $label',
@@ -102,12 +104,14 @@ class CrewStore {
         ].join('\n'),
       );
     }
-    final draft = selected == null ? CrewLanguage.parse(command, now)
+    final parsed = selected == null ? CrewLanguage.parse(command, now)
         : CrewLanguage.onDay(command, selected, original);
-    if (draft == null)
+    final draft = parsed ?? await GemmaPlanner.propose(command, now);
+    if (draft == null) {
       return say(
         'Try “Start reading”, “Log drink water” or “$scheduleExample”.',
       );
+    }
     final date = draft.effective;
     final start = DateTime(date.year, date.month, date.day, 0, draft.minute);
     final end = start.add(Duration(minutes: draft.duration));
@@ -125,7 +129,8 @@ class CrewStore {
     final detail = overlaps.isEmpty
         ? 'No overlap found on the first day.'
         : 'First day overlaps with ${overlaps.join(", ")}.';
-    final intro = original == null ? '' : 'Replace this and all later occurrences?\n';
+    final intro = parsed == null ? 'Gemma draft · Check before saving\n'
+        : original == null ? '' : 'Replace this and all later occurrences?\n';
     return say(
       '$intro${draft.title}\n${DateFormat.yMMMd().add_jm().format(start)} · ${draft.duration} min · ${draft.cadence.name}\n$detail',
       draft,
@@ -161,7 +166,7 @@ class CrewStore {
         ? await ActivityLog.current(db) : null;
     final matchesTimer = running != null && activity != null &&
         (activity.title.isEmpty || activity.title.toLowerCase().trim() == running.key);
-    final needsEnd = matchesTimer && activity != null &&
+    final needsEnd = matchesTimer &&
         (activity.action == ActivityAction.finish || activity.action == ActivityAction.completed);
     final needsTime = activity != null && (needsEnd || activity.action == ActivityAction.start ||
         (activity.action == ActivityAction.instant && activity.minutes == 0) ||
@@ -171,8 +176,8 @@ class CrewStore {
     return db.transaction((tx) async {
       await _append(tx, text, mine: true);
       if (needsTime) {
-        final kind = needsEnd ? 'end' : activity!.action == ActivityAction.start ? 'start' : 'done';
-        final title = needsEnd ? running!.title : activity!.title;
+        final kind = needsEnd ? 'end' : activity.action == ActivityAction.start ? 'start' : 'done';
+        final title = needsEnd ? running.title : activity.title;
         final prompt = timePrompt(kind);
         await _append(tx, prompt, actionPrompt: 'activity-time:$kind:$title');
         return prompt;
@@ -341,8 +346,9 @@ class CrewStore {
         where: 'id = ? AND decision IS NULL AND draft IS NOT NULL',
         whereArgs: [row['id']],
       );
-      if (changed != 1)
+      if (changed != 1) {
         throw const FormatException('This request has already been handled.');
+      }
       if (save) {
         final draft = CalendarRoutine.read(
           jsonDecode(row['draft'] as String) as Map<String, dynamic>,
