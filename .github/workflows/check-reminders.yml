@@ -27,16 +27,21 @@ jobs:
         run: |
           kotlinc android/app/src/main/kotlin/com/example/crows_nest/ReminderPlan.kt android/checks/ReminderPlanTest.kt -include-runtime -d "$RUNNER_TEMP/plan.jar"
           java -jar "$RUNNER_TEMP/plan.jar"
-      - name: Build Lab only
+      - name: Build Voice Lab alongside existing Lab installs
         run: |
-          flutter build apk --release --flavor lab --build-number="$GITHUB_RUN_NUMBER"
+          flutter build apk --release --flavor voice --build-number="$GITHUB_RUN_NUMBER"
           mkdir dist
-          cp build/app/outputs/flutter-apk/app-lab-release.apk dist/CrowsNest-Lab.apk
+          cp build/app/outputs/flutter-apk/app-voice-release.apk dist/CrowsNest-VoiceLab.apk
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$tools/apksigner" verify --print-certs dist/CrowsNest-VoiceLab.apk
+          "$tools/aapt" dump badging dist/CrowsNest-VoiceLab.apk > "$RUNNER_TEMP/voice-package.txt"
+          grep -F "package: name='com.example.crows_nest.voicelab'" "$RUNNER_TEMP/voice-package.txt"
+          grep -F "application-label:'Crows Nest Voice Lab'" "$RUNNER_TEMP/voice-package.txt"
           cd dist
-          sha256sum CrowsNest-Lab.apk > CrowsNest-Lab.apk.sha256
+          sha256sum CrowsNest-VoiceLab.apk > CrowsNest-VoiceLab.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: CrowsNest-Lab-reminders
+          name: CrowsNest-VoiceLab-reminders
           path: dist/
           if-no-files-found: error
           retention-days: 7

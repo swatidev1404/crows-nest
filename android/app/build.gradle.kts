@@ -43,6 +43,12 @@ android {
             applicationId = "com.example.crows_nest.lab"
             resValue("string", "app_name", "Crows Nest Lab")
         }
+        // Keep the original Lab installation and its local data intact.
+        create("voice") {
+            dimension = "environment"
+            applicationId = "com.example.crows_nest.voicelab"
+            resValue("string", "app_name", "Crows Nest Voice Lab")
+        }
         create("kids") {
             dimension = "environment"
             applicationId = "com.example.crows_nest.kids"
