@@ -49,6 +49,11 @@ android {
             applicationId = "com.example.crows_nest.voicelab"
             resValue("string", "app_name", "Crows Nest Voice Lab")
         }
+        create("gemma") {
+            dimension = "environment"
+            applicationId = "com.example.crows_nest.gemmalab"
+            resValue("string", "app_name", "Crows Nest Gemma Lab")
+        }
         create("kids") {
             dimension = "environment"
             applicationId = "com.example.crows_nest.kids"
@@ -66,6 +71,7 @@ android {
 }
 
 dependencies {
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.16.1")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 }
 
@@ -77,8 +83,4 @@ kotlin {
 
 flutter {
     source = "../.."
-}
-
-dependencies {
-    implementation("com.google.ai.edge.litertlm:litertlm-android:0.16.1")
 }

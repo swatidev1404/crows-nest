@@ -12,7 +12,7 @@ class GemmaSettings extends StatefulWidget {
 
 class _GemmaSettingsState extends State<GemmaSettings> {
   String state = 'checking';
-  String? operation, error;
+  String? operation, error, sample;
 
   @override
   void initState() {
@@ -24,6 +24,7 @@ class _GemmaSettingsState extends State<GemmaSettings> {
     if (operation != null) return;
     setState(() {
       operation = action;
+      sample = null;
       error = null;
     });
     try {
@@ -47,6 +48,38 @@ class _GemmaSettingsState extends State<GemmaSettings> {
           _ => 'Could not complete setup. Please try again.',
         };
       });
+    } finally {
+      if (mounted) setState(() => operation = null);
+    }
+  }
+
+  // Exercise the actual on-device inference path without writing to CrewStore.
+  Future<void> _testModel() async {
+    if (operation != null || state != 'enabled') return;
+    setState(() {
+      operation = 'test';
+      sample = null;
+      error = null;
+    });
+    try {
+      final draft = await GemmaPlanner.propose(
+        'Kal subah 8 baje walk yaad dilana',
+        DateTime.now(),
+      );
+      if (!mounted) return;
+      if (draft == null) {
+        setState(
+          () => error =
+              'No draft returned. Refresh the model status and try again.',
+        );
+      } else {
+        setState(
+          () => sample =
+              'Gemma returned “${draft.title}” for tomorrow at 8 AM. Nothing was saved.',
+        );
+      }
+    } on FormatException catch (e) {
+      if (mounted) setState(() => error = e.message);
     } finally {
       if (mounted) setState(() => operation = null);
     }
@@ -97,6 +130,17 @@ class _GemmaSettingsState extends State<GemmaSettings> {
             value: state == 'enabled',
             onChanged: busy ? null : (on) => _change('enable', on),
           ),
+          if (state == 'enabled') ...[
+            OutlinedButton.icon(
+              icon: const Icon(Icons.offline_bolt_outlined),
+              label: const Text('Test Gemma'),
+              onPressed: busy ? null : _testModel,
+            ),
+            if (operation == 'test')
+              const Text('Running a sample on this phone…'),
+            if (sample != null) Text(sample!),
+            const SizedBox(height: 8),
+          ],
           const Text(
             'Try “Every morning at eight remind me to call Mum” or “Kal subah 8 baje walk yaad dilana”. The first draft can take a while.',
           ),

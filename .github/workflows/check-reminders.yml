@@ -1,7 +1,7 @@
-name: Check scheduled reminders
+name: Check Gemma and scheduled reminders
 on:
   push:
-    branches: [fix/scheduled-reminders]
+    branches: [integration/gemma-reminders]
 permissions:
   contents: read
 jobs:
@@ -27,21 +27,27 @@ jobs:
         run: |
           kotlinc android/app/src/main/kotlin/com/example/crows_nest/ReminderPlan.kt android/checks/ReminderPlanTest.kt -include-runtime -d "$RUNNER_TEMP/plan.jar"
           java -jar "$RUNNER_TEMP/plan.jar"
-      - name: Build Voice Lab alongside existing Lab installs
+      - name: Build and verify Gemma Lab alongside existing installs
         run: |
-          flutter build apk --release --flavor voice --build-number="$GITHUB_RUN_NUMBER"
+          flutter build apk --release --flavor gemma --target-platform android-arm64,android-x64 --build-number="$GITHUB_RUN_NUMBER"
           mkdir dist
-          cp build/app/outputs/flutter-apk/app-voice-release.apk dist/CrowsNest-VoiceLab.apk
+          cp build/app/outputs/flutter-apk/app-gemma-release.apk dist/CrowsNest-GemmaLab.apk
           tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
-          "$tools/apksigner" verify --print-certs dist/CrowsNest-VoiceLab.apk
-          "$tools/aapt" dump badging dist/CrowsNest-VoiceLab.apk > "$RUNNER_TEMP/voice-package.txt"
-          grep -F "package: name='com.example.crows_nest.voicelab'" "$RUNNER_TEMP/voice-package.txt"
-          grep -F "application-label:'Crows Nest Voice Lab'" "$RUNNER_TEMP/voice-package.txt"
+          "$tools/apksigner" verify --print-certs dist/CrowsNest-GemmaLab.apk
+          "$tools/aapt" dump badging dist/CrowsNest-GemmaLab.apk > "$RUNNER_TEMP/gemma-package.txt"
+          grep -F "package: name='com.example.crows_nest.gemmalab'" "$RUNNER_TEMP/gemma-package.txt"
+          grep -F "application-label:'Crows Nest Gemma Lab'" "$RUNNER_TEMP/gemma-package.txt"
+          unzip -Z1 dist/CrowsNest-GemmaLab.apk > "$RUNNER_TEMP/contents.txt"
+          for abi in arm64-v8a x86_64; do
+            grep -Fx "lib/$abi/liblitertlm_jni.so" "$RUNNER_TEMP/contents.txt"
+            grep -Fx "lib/$abi/libapp.so" "$RUNNER_TEMP/contents.txt"
+          done
+          if grep -Ei '\.litertlm$' "$RUNNER_TEMP/contents.txt"; then exit 1; fi
           cd dist
-          sha256sum CrowsNest-VoiceLab.apk > CrowsNest-VoiceLab.apk.sha256
+          sha256sum CrowsNest-GemmaLab.apk > CrowsNest-GemmaLab.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: CrowsNest-VoiceLab-reminders
+          name: CrowsNest-GemmaLab-reminders
           path: dist/
           if-no-files-found: error
           retention-days: 7

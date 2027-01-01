@@ -7,8 +7,9 @@ Redscarf uses the 4-bit Gemma 3 1B instruction model through LiteRT-LM 0.16.1 on
 1. In the chat menu, open **Settings → Gemma · Local AI → Get model**.
 2. Follow the [model page](https://huggingface.co/litert-community/Gemma3-1B-IT/blob/main/gemma3-1b-it-int4.litertlm) in your browser. Sign in and review the terms if prompted. Download `gemma3-1b-it-int4.litertlm` (584,417,280 bytes).
 3. Keep at least 1.2 GB free after downloading for the private model copy and runtime cache. Choose **Import model**, select the file and wait for verification. Import enables local scheduling help. The original download can be removed after import.
-4. Type “Every morning at eight remind me to call Mum”. Review the title, time, recurrence and conflicts. Save or cancel. Also try “Kal subah 8 baje walk yaad dilana”.
-5. Switch Gemma off to keep the model for later, or remove the model and cache from Settings. Existing schedules remain available. The model is separate from voice storage and is excluded from chat backups.
+4. Tap **Test Gemma** to run a local sample without creating a real reminder. A returned title verifies that the model responded.
+5. Type “Every morning at eight remind me to call Mum”. Review the title, time, recurrence and conflicts. Save or cancel. Also try “Kal subah 8 baje walk yaad dilana”.
+6. Switch Gemma off to keep the model for later, or remove the model and cache from Settings. Existing schedules remain available. The model is separate from voice storage and is excluded from chat backups.
 
 ## Scope and verification
 

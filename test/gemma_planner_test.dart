@@ -147,4 +147,37 @@ void main() {
       expect(calls, ['status', 'import', 'enable', 'remove']);
     },
   );
+
+  testWidgets(
+    'Test Gemma asks the native model for a sample without saving it',
+    (tester) async {
+      final calls = <String>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(GemmaPlanner.channel, (call) async {
+        calls.add(call.method);
+        if (call.method == 'status') return 'enabled';
+        if (call.method == 'draft') {
+          expect(call.arguments, contains('walk yaad dilana'));
+          return 'walk yaad dilana';
+        }
+        throw PlatformException(code: 'unexpected');
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(GemmaPlanner.channel, null),
+      );
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(body: SingleChildScrollView(child: GemmaSettings())),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Gemma · Local AI'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Test Gemma'));
+      await tester.pumpAndSettle();
+      expect(calls, ['status', 'draft']);
+      expect(find.textContaining('Gemma returned “walk”'), findsOneWidget);
+      expect(find.textContaining('Nothing was saved.'), findsOneWidget);
+    },
+  );
 }
