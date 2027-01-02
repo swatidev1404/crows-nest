@@ -23,7 +23,7 @@ class SlashCommand {
 
   String get usage => example.isEmpty ? '/$name' : '/$name $example';
   bool get opensPanel =>
-      const {'help', 'gemma', 'voice', 'calendar'}.contains(name);
+      const {'help', 'gemma', 'voice', 'calendar', 'goals'}.contains(name);
 }
 
 class SlashRequest {
@@ -87,12 +87,103 @@ class SlashRegistry {
     ),
     SlashCommand(
       'log',
-      'Log something you already did',
+      'Record an activity or a goal amount',
       argument: Argument.required,
       example: 'Drink water',
     ),
-    SlashCommand('pause', 'Pause the current timer'),
-    SlashCommand('resume', 'Continue a paused timer'),
+    SlashCommand('goals', 'Browse your goals and review progress'),
+    SlashCommand(
+      'goal',
+      'Create a goal',
+      argument: Argument.required,
+      example: 'Read 24 books this year',
+    ),
+    SlashCommand(
+      'idea',
+      'Keep an idea',
+      argument: Argument.required,
+      example: 'Interview a chess coach',
+    ),
+    SlashCommand(
+      'note',
+      'Save a note',
+      argument: Argument.required,
+      example: 'Keep the opening short',
+    ),
+    SlashCommand(
+      'ideas',
+      'Find your ideas by keyword',
+      argument: Argument.optional,
+    ),
+    SlashCommand(
+      'notes',
+      'Find your notes by keyword',
+      argument: Argument.optional,
+    ),
+    SlashCommand(
+      'progress',
+      'See totals and pace',
+      argument: Argument.optional,
+      example: 'Read',
+    ),
+    SlashCommand(
+      'breakdown',
+      'See or set shorter targets',
+      argument: Argument.required,
+      example: 'Read monthly 2',
+    ),
+    SlashCommand(
+      'review',
+      'Compare periods',
+      argument: Argument.optional,
+      example: 'last week',
+    ),
+    SlashCommand(
+      'rebalance',
+      'Preview a catch-up plan',
+      argument: Argument.required,
+      example: 'Read',
+    ),
+    SlashCommand(
+      'link',
+      'Count future timers, logs or routines',
+      argument: Argument.required,
+      example: 'Fitness to routine Walk',
+    ),
+    SlashCommand(
+      'unlink',
+      'Stop automatic credit',
+      argument: Argument.required,
+      example: 'Fitness',
+    ),
+    SlashCommand(
+      'step',
+      'Add a weighted milestone',
+      argument: Argument.required,
+      example: 'Launch 30 Design',
+    ),
+    SlashCommand(
+      'carry',
+      'Carry forward missed amounts',
+      argument: Argument.required,
+      example: 'Read on',
+    ),
+    SlashCommand(
+      'undo',
+      'Undo the latest manual entry for a goal',
+      argument: Argument.required,
+      example: 'Read',
+    ),
+    SlashCommand(
+      'pause',
+      'Pause timer or a named goal',
+      argument: Argument.optional,
+    ),
+    SlashCommand(
+      'resume',
+      'Resume timer or a named goal',
+      argument: Argument.optional,
+    ),
     SlashCommand('status', 'Check the timer and elapsed time'),
     SlashCommand('tomorrow', 'See tomorrow’s agenda'),
     SlashCommand('yesterday', 'Review yesterday’s agenda'),
@@ -163,14 +254,17 @@ class SlashRegistry {
     final spec = _items[token.substring(1).toLowerCase()];
     if (spec == null)
       throw const FormatException('Unknown command. Type / to see commands.');
-    final args = text
-        .substring(token.length)
-        .trim()
-        .replaceAll(RegExp(r'\s+'), ' ');
+    final content = text.substring(token.length).trim();
+    final journal = spec.name == 'idea' || spec.name == 'note';
+    final args = journal ? content : content.replaceAll(RegExp(r'\s+'), ' ');
     if ((spec.argument == Argument.required && args.isEmpty) ||
         (spec.argument == Argument.none && args.isNotEmpty) ||
         args.length >
-            (const {'schedule', 'repeat'}.contains(spec.name) ? 512 : 240)) {
+            (journal
+                ? 4000
+                : const {'schedule', 'repeat'}.contains(spec.name)
+                ? 512
+                : 240)) {
       throw FormatException('Try “${spec.usage}”.');
     }
     return SlashRequest(spec, args);

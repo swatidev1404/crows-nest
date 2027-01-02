@@ -1,3 +1,7 @@
+import '../goals/commands.dart';
+import '../goals/language.dart';
+import '../goals/store.dart';
+import '../goals/model.dart' show Progress;
 import 'dart:convert';
 
 import 'package:intl/intl.dart';
@@ -36,12 +40,18 @@ class CrewStore {
     );
   }
 
+  Future<List<Progress>> goals() async {
+    final db = await _db.database;
+    return db.transaction((tx) => GoalStore.all(tx));
+  }
+
   Future<MessageRow?> openChat(DateTime now) async {
     final db = await _db.database;
     return db.transaction<MessageRow?>((tx) async {
       final body = await Greetings.take(tx, now);
       if (body == null) return null;
-      return _append(tx, body, greetingAt: now);
+      final hint = await GoalCommands.reviewHint(tx, now);
+      return _append(tx, '$body$hint', greetingAt: now);
     });
   }
 
@@ -195,9 +205,26 @@ class CrewStore {
   }
 
   Future<String> send(String text, {DateTime? selected, CalendarRoutine? original}) async {
-    final raw = commandFor(text);
+    final direct = text.trim();
+    // Capture notes verbatim. Mentions and times in them are plain content.
+    final input = selected == null ? GoalLanguage.natural(direct) ?? direct : direct;
+    final raw = RegExp(r'^/(idea|note)s?\s', caseSensitive: false).hasMatch(input) ? input : commandFor(input);
     final slash = SlashRegistry.shared.parse(raw);
     final now = DateTime.now();
+    if (selected == null && slash != null &&
+        (GoalCommands.verbs.contains(slash.name) || slash.name == 'log' ||
+          (slash.args.isNotEmpty && {'pause','resume'}.contains(slash.name)))) {
+      final db = await _db.database;
+      final result = await db.transaction((tx) async {
+        final reply = await GoalCommands.run(tx, slash.name, slash.args, now);
+        if (reply != null) {
+          await _append(tx, text, mine: true);
+          await _append(tx, reply);
+        }
+        return reply;
+      });
+      if (result != null) return result;
+    }
     if (selected == null) {
       final name = slash?.name == 'name' ? slash!.args
           : slash == null ? Greetings.introduction(raw) : null;
@@ -260,7 +287,7 @@ class CrewStore {
         return prompt;
       }
       if (needsChoice) {
-        const prompt = 'Is this already done, or would you like to start a timer?';
+        const prompt = 'How should I save this? Pick a goal, idea, note or log, or start a timer.';
         await _append(tx, prompt, actionPrompt: 'activity-choice:$command');
         return prompt;
       }
@@ -323,7 +350,13 @@ class CrewStore {
         await _append(tx, prompt);
         return prompt;
       }
-      if (kind != 'done' && kind != 'start' && kind != 'end') throw const FormatException('Choose Done or Start timer.');
+      if (!(initial && (choice == 'idea' || choice == 'note')) && kind != 'done' && kind != 'start' && kind != 'end') throw const FormatException('Choose Done or Start timer.');
+      if (stage == 'choice' && (choice == 'idea' || choice == 'note')) {
+        final reply = await GoalCommands.journal(tx, choice, title, now);
+        await resolve(reply);
+        await _append(tx, reply);
+        return reply;
+      }
       if (stage == 'choice' && (choice == 'done' || choice == 'start')) {
         await resolve(choice == 'done' ? 'Done' : 'Start timer');
         final prompt = timePrompt(kind);

@@ -1,3 +1,4 @@
+import '../goals/store.dart';
 import 'dart:convert';
 import 'package:sqflite/sqflite.dart';
 import 'reminders.dart';
@@ -28,7 +29,7 @@ class DatabaseService {
     final path = join(dbPath, 'crows_nest.db');
     return await openDatabase(
       path,
-      version: 8,
+      version: 9,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
     );
@@ -94,6 +95,7 @@ class DatabaseService {
     if (oldVersion < 6) await _installScheduling(db);
     if (oldVersion < 7) await _installCrew(db);
     if (oldVersion < 8) await _installActivities(db);
+    if (oldVersion < 9) await GoalStore.install(db);
   }
 
   Future<void> _createDB(Database db, int version) async {
@@ -184,6 +186,7 @@ class DatabaseService {
     await _installScheduling(db);
     await _installCrew(db);
     await _installActivities(db);
+    await GoalStore.install(db);
   }
 
   Future<void> _installActivities(Database db) async {
@@ -480,6 +483,7 @@ class DatabaseService {
     'blocks', 'tasks', 'execution_sessions', 'weather_tags', 'day_weather',
     'block_blueprints', 'task_blueprints', 'journal_notes', 'routine_versions',
     'routine_results', 'crew_messages', 'crew_links', 'app_settings', 'activities',
+    ...GoalStore.tables,
   ];
 
   Future<Map<String, dynamic>> exportAllDataAsJson() async {
@@ -492,7 +496,7 @@ class DatabaseService {
       }
       return {
         'app': 'crows_nest',
-        'version': 4,
+        'version': 5,
         'exported_at': DateTime.now().toIso8601String(),
         'data': data,
       };
@@ -502,13 +506,15 @@ class DatabaseService {
   static Map<String, dynamic> checkedBackup(Object? input) {
     const invalid = FormatException('Incomplete or incompatible Crew backup.');
     if (input is! Map<String, dynamic> || input['app'] != 'crows_nest' ||
-        ![3, 4].contains(input['version']) || DateTime.tryParse('${input['exported_at']}') == null) {
+        ![3, 4, 5].contains(input['version']) || DateTime.tryParse('${input['exported_at']}') == null) {
       throw invalid;
     }
     final raw = input['data'];
     if (raw is! Map<String, dynamic>) throw invalid;
     final data = <String, dynamic>{
       if (input['version'] == 3) 'activities': <dynamic>[],
+      if (input['version'] != 5)
+        for (final t in GoalStore.tables) t: <dynamic>[],
       ...raw,
     };
     if (data.length != backupTables.length) throw invalid;
@@ -533,6 +539,7 @@ class DatabaseService {
             span.any((v) => v is! int) || span.last < span.first) throw invalid;
       }
     }
+    GoalStore.validate(data);
     for (final setting in data['app_settings'] as List) {
       if (setting['key'] is! String || setting['value'] is! String) throw invalid;
       if (setting['key'] == 'crew.modes') {
@@ -583,6 +590,12 @@ class DatabaseService {
     if (!backupTables.any((table) => data[table] is List && (data[table] as List).isNotEmpty)) {
       throw const FormatException('No backup records found.');
     }
+    if (GoalStore.tables.any(data.containsKey)) {
+      GoalStore.validate(data);
+      if (!replaceExisting && (data['crew_goals'] as List).isNotEmpty) {
+        throw const FormatException('Use a full restore to preserve goal links.');
+      }
+    }
     final summary = <String, int>{
       'blocks': 0,
       'tasks': 0,
@@ -602,6 +615,9 @@ class DatabaseService {
 
     await db.transaction((txn) async {
       if (replaceExisting) {
+        if (data['crew_goals'] is List) {
+          for (final t in GoalStore.tables.reversed) { await txn.delete(t); }
+        }
         if (data['activities'] is List) await txn.delete('activities');
         if (data['blocks'] is List) await txn.delete('blocks');
         if (data['tasks'] is List) await txn.delete('tasks');
@@ -665,6 +681,7 @@ class DatabaseService {
         summary['crew_links'] = links.length;
       }
       summary['activities'] = await insertRows('activities', data['activities']);
+      for (final t in GoalStore.tables) { summary[t] = await insertRows(t, data[t]); }
       summary['app_settings'] = await insertRows('app_settings', data['app_settings']);
     });
 

@@ -1,3 +1,4 @@
+import '../goals/store.dart';
 import 'dart:convert';
 
 import 'package:intl/intl.dart';
@@ -207,6 +208,7 @@ class ActivityLog {
         return say('${item.title} ${item.running ? "resumed" : "paused"}. ${activeTime(item.elapsed(now))} so far.');
       }
     }
+    await GoalStore.activity(tx, item.id, item.title, item.spans);
     final when = DateFormat.jm().format(item.start);
     final result = item.instant ? 'Logged ${item.title} at $when.' :
         'Logged ${item.title} · ${activeTime(item.elapsed(now))}, starting at $when.';

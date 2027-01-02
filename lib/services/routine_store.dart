@@ -1,3 +1,4 @@
+import '../goals/store.dart';
 import 'dart:math';
 
 import 'package:sqflite/sqflite.dart';
@@ -246,5 +247,6 @@ class RoutineStore {
       'outcome': result.kind.name,
       'recordedAt': result.at.toUtc().toIso8601String(),
     }, conflictAlgorithm: ConflictAlgorithm.abort);
+    if (complete) await GoalStore.routine(tx, id, dayKey(slot.start), now);
   }
 }

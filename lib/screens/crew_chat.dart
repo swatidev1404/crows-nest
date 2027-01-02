@@ -1,3 +1,4 @@
+import 'goal_sheet.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -409,6 +410,17 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
             ? <String, String>{'now': 'Now', 'earlier': 'Earlier time'}
             : <String, String>{};
     return Wrap(spacing: 6, children: [
+      if (draft.startsWith('activity-choice:')) ...[
+        ActionChip(label: const Text('Goals'), onPressed: !enabled ? null : () {
+          if (input.text.isNotEmpty) {
+            notice('Send or clear your draft first.');
+            return;
+          }
+          fillCommand('/goal ${draft.substring("activity-choice:".length)} ');
+        }),
+        for (final entry in const {'Idea':'idea','Note':'note','Log':'done'}.entries)
+          ActionChip(label: Text(entry.key), onPressed: enabled ? () => chooseActivity(row, entry.value) : null),
+      ],
       for (final option in choices.entries)
         ActionChip(label: Text(option.value),
             onPressed: enabled ? () => chooseActivity(row, option.key) : null),
@@ -445,6 +457,15 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
     input.clear();
     focus.unfocus();
     if (name == 'calendar') return openDay();
+    if (name == 'goals') {
+      if (_readAloud) _stopSpeech();
+      final draft = await showModalBottomSheet<String>(
+        context: context, isScrollControlled: true, useSafeArea: true,
+        showDragHandle: true, builder: (_) => GoalSheet(store: store),
+      );
+      if (mounted && draft != null) fillCommand(draft);
+      return;
+    }
     if (!Reminders.supported) {
       notice('This command needs the Android app.');
       return;
@@ -832,6 +853,15 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
                     SlashMenu(controller: input, onPick: pickCommand, onFill: fillCommand),
                   ]),
                 ),
+                if (!locked && commandsAvailable &&
+                    !(latestTurn?['decision'] == null && '${latestTurn?['draft']}'.startsWith('activity-choice:')))
+                  ChatPrompts(controller: input, onTap: (name) {
+                    if (name == 'goals') {
+                      commandPanel(name);
+                    } else {
+                      fillCommand('/$name ');
+                    }
+                  }),
                 if (request != null || repeatRow != null)
                   Row(children: [
                     const SizedBox(width:16),
