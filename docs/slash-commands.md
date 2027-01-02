@@ -32,3 +32,5 @@ The greeting appears in chat history and follows the â€œRead chat replies aloudâ
 ## Adding a local command
 
 Register a `SlashCommand` with `SlashRegistry.shared.register` at app startup. Supply a lowercase name, a description and an async handler. Use `Argument.required` and an example when input is needed. The same entry supplies menu search, argument validation and dispatch. A handler receives its arguments and the local time and returns a reply for chat history. Duplicate names are rejected. Only register trusted code compiled into the app.
+
+See [Goals and quick capture](goals.md) for goal tracking, ideas, notes, review periods and the extended log command.
