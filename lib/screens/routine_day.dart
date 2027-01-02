@@ -101,7 +101,7 @@ class _RoutineDayState extends State<RoutineDay> {
   Future<void> edit([CalendarRoutine? original]) async {
     final value = await showDialog<CalendarRoutine>(
       context: context,
-      builder: (_) => _Editor(widget.date, original),
+      builder: (_) => ScheduleEditor(widget.date, original),
     );
     if (mounted && value != null) await change(() => store.save(value));
   }
@@ -231,15 +231,21 @@ class _RoutineDayState extends State<RoutineDay> {
   }
 }
 
-class _Editor extends StatefulWidget {
+class ScheduleEditor extends StatefulWidget {
   final DateTime date;
   final CalendarRoutine? original;
-  const _Editor(this.date, this.original);
+  final bool review;
+  const ScheduleEditor(
+    this.date,
+    this.original, {
+    super.key,
+    this.review = false,
+  });
   @override
-  State<_Editor> createState() => _EditorState();
+  State<ScheduleEditor> createState() => _ScheduleEditorState();
 }
 
-class _EditorState extends State<_Editor> {
+class _ScheduleEditorState extends State<ScheduleEditor> {
   final form = GlobalKey<FormState>();
   late final title = TextEditingController(text: widget.original?.title);
   late final duration = TextEditingController(
@@ -247,6 +253,23 @@ class _EditorState extends State<_Editor> {
   );
   late Cadence cadence = widget.original?.cadence ?? Cadence.daily;
   late int minute = widget.original?.minute ?? 540;
+  late DateTime date = widget.date;
+  String? error;
+
+  Future<void> pickDate() async {
+    final today = DateUtils.dateOnly(DateTime.now());
+    final choice = await showDatePicker(
+      context: context,
+      firstDate: today,
+      initialDate: date.isBefore(today) ? today : date,
+      lastDate: DateTime(date.year > 2200 ? date.year : 2200, 12, 31),
+    );
+    if (mounted && choice != null)
+      setState(() {
+        date = choice;
+        error = null;
+      });
+  }
 
   @override
   void dispose() {
@@ -260,25 +283,41 @@ class _EditorState extends State<_Editor> {
     final time = TimeOfDay(hour: minute ~/ 60, minute: minute % 60);
     return AlertDialog(
       scrollable: true,
-      title: Text(widget.original == null ? 'Add routine' : 'Edit routine'),
+      title: Text(
+        widget.review
+            ? 'Edit schedule'
+            : widget.original == null
+            ? 'Add routine'
+            : 'Edit routine',
+      ),
       content: Form(
         key: form,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(DateFormat.yMMMd().format(widget.date)),
-            if (widget.original != null)
+            if (widget.review)
+              TextButton.icon(
+                onPressed: pickDate,
+                icon: const Icon(Icons.calendar_month_outlined),
+                label: Text(DateFormat.yMMMEd().format(date)),
+              )
+            else
+              Text(DateFormat.yMMMd().format(widget.date)),
+            if (widget.original != null &&
+                (!widget.review || widget.original!.id.isNotEmpty))
               const Text(
-                'Replaces the plan from this date onward, including later edits. Recorded results stay unchanged.',
+                'Changes this and later occurrences, including later edits. Recorded results stay unchanged.',
               ),
             TextFormField(
               controller: title,
+              maxLength: 240,
               decoration: const InputDecoration(labelText: 'Name'),
               validator: (s) =>
                   (s ?? '').trim().isEmpty ? 'Enter a name' : null,
             ),
             DropdownButtonFormField<Cadence>(
               initialValue: cadence,
+              isExpanded: true,
               decoration: const InputDecoration(labelText: 'Repeat'),
               items: [
                 for (final c in Cadence.values)
@@ -306,6 +345,11 @@ class _EditorState extends State<_Editor> {
               },
               child: Text('Starts at ${time.format(context)}'),
             ),
+            if (error != null)
+              Text(
+                error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
             TextFormField(
               controller: duration,
               keyboardType: TextInputType.number,
@@ -329,20 +373,32 @@ class _EditorState extends State<_Editor> {
         ),
         FilledButton(
           onPressed: () {
-            if (form.currentState!.validate())
-              Navigator.pop(
-                context,
-                CalendarRoutine(
-                  widget.original?.id ?? '',
-                  title.text.trim(),
-                  widget.date,
-                  cadence,
+            if (!form.currentState!.validate()) return;
+            if (widget.review &&
+                cadence == Cadence.once &&
+                !DateTime(
+                  date.year,
+                  date.month,
+                  date.day,
+                  0,
                   minute,
-                  int.parse(duration.text),
-                ),
-              );
+                ).isAfter(DateTime.now())) {
+              setState(() => error = 'Choose a date and time in the future.');
+              return;
+            }
+            Navigator.pop(
+              context,
+              CalendarRoutine(
+                widget.original?.id ?? '',
+                title.text.trim(),
+                date,
+                cadence,
+                minute,
+                int.parse(duration.text),
+              ),
+            );
           },
-          child: const Text('Save'),
+          child: Text(widget.review ? 'Review' : 'Save'),
         ),
       ],
     );

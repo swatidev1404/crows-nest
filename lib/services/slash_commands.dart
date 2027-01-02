@@ -2,6 +2,7 @@ import 'activity_log.dart';
 import 'crew_language.dart';
 import 'day_context.dart';
 import 'routine_store.dart';
+import 'schedule_book.dart';
 
 enum Argument { none, required, optional }
 
@@ -23,6 +24,7 @@ class SlashCommand {
 
   String get usage => example.isEmpty ? '/$name' : '/$name $example';
   bool get opensPanel =>
+      ScheduleBook.filters.containsKey(name) ||
       const {'help', 'gemma', 'voice', 'calendar', 'goals'}.contains(name);
 }
 
@@ -188,6 +190,12 @@ class SlashRegistry {
     SlashCommand('tomorrow', 'See tomorrow’s agenda'),
     SlashCommand('yesterday', 'Review yesterday’s agenda'),
     SlashCommand('calendar', 'Open My Day'),
+    SlashCommand('schedules', 'Find and edit saved schedules'),
+    SlashCommand('recurring', 'See repeating schedules'),
+    SlashCommand('upcoming', 'See the next date of each upcoming schedule'),
+    SlashCommand('pending', 'Last unfinished date of each active schedule'),
+    SlashCommand('week', 'Open dates this week'),
+    SlashCommand('month', 'Open dates this month'),
     SlashCommand('voice', 'Manage chat speech and spoken reminders'),
     SlashCommand('gemma', 'Set up or test local AI'),
     SlashCommand(

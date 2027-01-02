@@ -83,7 +83,7 @@ class RoutineStore {
     await Reminders.refresh(ask: !stop);
   }
 
-  Future<void> writeIn(
+  Future<String> writeIn(
     Transaction txn,
     CalendarRoutine r, {
     bool stop = false,
@@ -116,6 +116,7 @@ class RoutineStore {
       'minute': r.minute,
       'duration': r.duration,
     });
+    return id;
   }
 
   static final _random = Random.secure();

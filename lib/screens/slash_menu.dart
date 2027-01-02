@@ -22,7 +22,11 @@ class SlashMenu extends StatelessWidget {
     'repeat' => Icons.repeat,
     'voice' => Icons.volume_up_outlined,
     'gemma' => Icons.offline_bolt_outlined,
-    'calendar' => Icons.calendar_month_outlined,
+    'calendar' || 'week' || 'month' => Icons.calendar_month_outlined,
+    'schedules' ||
+    'pending' ||
+    'recurring' ||
+    'upcoming' => Icons.event_note_outlined,
     'log' => Icons.history,
     'idea' || 'ideas' => Icons.lightbulb_outline,
     'note' || 'notes' => Icons.edit_note,

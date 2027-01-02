@@ -1,3 +1,8 @@
+import 'dart:convert';
+import 'schedules_sheet.dart';
+import 'routine_day.dart' show ScheduleEditor;
+import '../services/routine_store.dart' show CalendarRoutine;
+import '../services/schedule_book.dart';
 import 'goal_sheet.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/material.dart';
@@ -323,16 +328,16 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
         duration = parsed.duration;
         time = TimeOfDay(hour: parsed.minute ~/ 60, minute: parsed.minute % 60);
       }
-      final label = await store.repeatActivity(row, item, choice,
+      final updated = await store.repeatActivity(row, item, choice,
           minute: time.hour * 60 + time.minute, duration: duration, weekdays: days);
       if (!mounted) return;
       setState(() {
         if (spec != null) finishMode();
         final i = messages.indexWhere((m) => m['id'] == row['id']);
-        if (i >= 0) messages[i] = {...row, 'decision': label};
+        if (i >= 0) messages[i] = updated;
       });
       if (choice != 'later' && choice != 'never') reminderFeedback();
-      _speak(label);
+      _speak(updated['decision'] as String);
     } on FormatException catch (error) {
       notice(error.message);
     } catch (_) {
@@ -457,6 +462,7 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
     input.clear();
     focus.unfocus();
     if (name == 'calendar') return openDay();
+    if (ScheduleBook.filters.containsKey(name)) return editSchedule(filter:name);
     if (name == 'goals') {
       if (_readAloud) _stopSpeech();
       final draft = await showModalBottomSheet<String>(
@@ -587,20 +593,87 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
       ));
   }
 
+  Future<void> editSchedule({MessageRow? row,String filter='schedules'}) async {
+    if(busy || failed) return;
+    if(!commandsAvailable){
+      notice('Finish or cancel the current entry first.');
+      return;
+    }
+    if(_readAloud) _stopSpeech();
+    focus.unfocus();
+    setState(()=>busy=true);
+    try {
+      final draft=row!=null && row['decision']==null ? row : null;
+      final payload=row?['draft'] as String?;
+      final meta=payload!=null && payload.startsWith('{')?
+          jsonDecode(payload) as Map<String,dynamic>:<String,dynamic>{};
+      ScheduledItem? saved;
+      CalendarRoutine source;
+      DateTime date;
+      if(draft!=null){
+        source=CalendarRoutine.read(meta);
+        date=source.effective;
+      }else{
+        final book=await store.schedules();
+        if(!mounted) return;
+        final ids=<String>{
+          if(meta['series'] is String && meta['series']!='')meta['series'] as String,
+          if(meta['ids'] is List)...List<String>.from(meta['ids'] as List),
+        };
+        final matches=book.list('schedules',DateTime.now()).where((s)=>ids.contains(s.rule.id)).toList();
+        if(ids.isNotEmpty&&matches.isEmpty){
+          notice('This schedule has ended or was removed.');
+          return;
+        }
+        saved=matches.length==1?matches.single:await showModalBottomSheet<ScheduledItem>(
+          context:context,showDragHandle:true,isScrollControlled:true,useSafeArea:true,
+          builder:(_)=>SchedulesSheet(book,filter:filter,ids:ids,legacy:row!=null&&ids.isEmpty));
+        if(!mounted||saved==null) return;
+        source=saved.rule;
+        date=saved.date;
+      }
+      final today=DateUtils.dateOnly(DateTime.now());
+      final rule=await showDialog<CalendarRoutine>(context:context,builder:(_)=>
+          ScheduleEditor(date.isBefore(today)?today:date,source,review:true));
+      if(!mounted||rule==null) return;
+      final revised=await store.reviewEdit(rule,draft:draft,saved:saved);
+      if(!mounted) return;
+      setState((){
+        if(draft==null){
+          messages.insert(0,revised);
+        }else{
+          final i=messages.indexWhere((m)=>m['id']==draft['id']);
+          if(i>=0) messages[i]=revised;
+        }
+      });
+      if(draft==null && scroll.hasClients) scroll.jumpTo(0);
+      _speak(revised['body'] as String);
+    }on FormatException catch(e){
+      notice(e.message);
+    }catch(_){
+      notice('Could not open this edit. Check /schedules and try again.');
+    }finally{
+      if(mounted) setState(()=>busy=false);
+    }
+  }
+
+  Widget editButton(MessageRow row)=>TextButton.icon(
+    icon:const Icon(Icons.edit_outlined,size:17),
+    label:const Text('Edit'),
+    onPressed:busy||failed||!commandsAvailable?null:()=>editSchedule(row:row),
+  );
+
   Future<void> decide(MessageRow row, bool save) async {
     if (busy) return;
     setState(() => busy = true);
     try {
-      await store.decide(row, save);
+      final changed = await store.decide(row, save);
       if (!mounted) return;
       if (save) reminderFeedback();
       _speak(save ? 'Saved to calendar.' : 'Cancelled.');
       setState(() {
         final i = messages.indexOf(row);
-        messages[i] = {
-          ...row,
-          'decision': save ? 'Saved to calendar' : 'Cancelled',
-        };
+        if(i>=0) messages[i]=changed;
       });
     } on FormatException catch (e) {
       notice(e.message);
@@ -738,12 +811,15 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
                                 : () => decide(row, true),
                             child: const Text('Confirm'),
                           ),
+                          editButton(row),
                           TextButton(
                             onPressed: busy ? null : () => decide(row, false),
                             child: const Text('Cancel'),
                           ),
                         ],
                       ),
+                  if (row['decision']=='Saved to calendar' || '${row['decision']}'.startsWith('Scheduled '))
+                    editButton(row),
                   const SizedBox(height: 5),
                   Text(
                     (DateUtils.isSameDay(time, DateTime.now())
@@ -776,6 +852,8 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
         ),
         actions: [
+          IconButton(tooltip:'Schedules',onPressed:locked?null:()=>editSchedule(),
+            icon:const Icon(Icons.event_note_outlined)),
           IconButton(tooltip:'My Day', onPressed: locked ? null : openDay,
             icon: const Icon(Icons.calendar_month_outlined)),
           PopupMenuButton<String>(

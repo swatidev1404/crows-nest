@@ -13,6 +13,10 @@ Tap the slash button in an empty chat field or type `/`. Filter the list by typi
 | `/done Walk` | Finish the matching timer or complete the matching due routine. If multiple tasks match, choose one in My Day. |
 | `/log Drink water` | Record a separate activity and choose when it happened. |
 | `/today`, `/tomorrow` or `/yesterday` | Show the day's routines and recorded activities. |
+| `/schedules` | Search saved chat schedules by name and edit the next date of a series. |
+| `/upcoming` or `/recurring` | See the next upcoming date per series, or only repeating schedules. |
+| `/pending` | Find the latest unfinished date per active schedule. |
+| `/week` or `/month` | See individual open dates this calendar week or month. Weeks start on Monday. |
 | `/calendar` | Open My Day for date navigation and editing. |
 | `/context Work: WFH weekdays` | Set a recurring day label. |
 | `/voice` | Manage chat replies and spoken reminders separately. |
@@ -34,3 +38,11 @@ The greeting appears in chat history and follows the â€œRead chat replies aloudâ
 Register a `SlashCommand` with `SlashRegistry.shared.register` at app startup. Supply a lowercase name, a description and an async handler. Use `Argument.required` and an example when input is needed. The same entry supplies menu search, argument validation and dispatch. A handler receives its arguments and the local time and returns a reply for chat history. Duplicate names are rejected. Only register trusted code compiled into the app.
 
 See [Goals and quick capture](goals.md) for goal tracking, ideas, notes, review periods and the extended log command.
+
+## Editing schedules
+
+Tap **Edit** on a chat draft, change the name, date, time, duration or repeat pattern, then tap **Review**. Check the new preview for overlaps and tap **Confirm**. An edited draft replaces the earlier preview.
+
+After saving, use **Edit** on the confirmation or open **Schedules** from the chat header. A saved edit creates a new preview. The old reminder stays active until you confirm. Cancelling that preview keeps the original plan. Changes replace the selected occurrence and later dates in that series, including any later edits. Moving the start earlier applies from the earlier date. Completed and skipped dates stay in history. Use My Day to inspect individual past dates.
+
+New chat confirmations retain calendar IDs. Messages imported from older versions without an ID open a picker instead of guessing from the title. A custom repeat on several weekdays may have a separate series for each day. Select one to edit it. The reminder status in the list is shared across the app.

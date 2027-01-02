@@ -1,3 +1,4 @@
+import 'schedule_book.dart';
 import '../goals/commands.dart';
 import '../goals/language.dart';
 import '../goals/store.dart';
@@ -72,12 +73,11 @@ class CrewStore {
       'draft': actionPrompt ?? (offer != null ? 'activity:$offer' : draft == null
           ? null
           : jsonEncode({
-              'series': draft.id,
-              'effective': dayKey(draft.effective),
-              'title': draft.title,
-              'cadence': draft.cadence.name,
-              'minute': draft.minute,
-              'duration': draft.duration,
+              ...ScheduleBook.data(draft),
+              if(draft.id.isNotEmpty)...{
+                'revision':await ScheduleBook.revision(tx,draft.id),
+                'replaceFrom':dayKey(draft.effective),
+              },
             })),
     };
     final id = await tx.insert('crew_messages', row);
@@ -136,6 +136,12 @@ class CrewStore {
         'Try “Start reading”, “Log drink water” or “$scheduleExample”.',
       );
     }
+    final intro = parsed == null ? 'Gemma draft · Check before saving\n'
+        : original == null ? '' : 'Replace this and all later occurrences?\n';
+    return say(await _summary(draft,intro),draft);
+  }
+
+  Future<String> _summary(CalendarRoutine draft,String intro) async {
     final date = draft.effective;
     final start = DateTime(date.year, date.month, date.day, 0, draft.minute);
     final end = start.add(Duration(minutes: draft.duration));
@@ -145,7 +151,7 @@ class CrewStore {
       for (final b in blocks)
         if (b.startTime.isBefore(end) && b.endTime.isAfter(start)) b.title,
       for (final e in entries)
-        if (e.slot.seriesId != original?.id && e.outcome != 'skipped' &&
+        if (e.slot.seriesId != draft.id && e.outcome != 'skipped' &&
             e.slot.start.isBefore(end) &&
             e.slot.end.isAfter(start))
           e.title,
@@ -153,12 +159,39 @@ class CrewStore {
     final detail = overlaps.isEmpty
         ? 'No overlap found on the first day.'
         : 'First day overlaps with ${overlaps.join(", ")}.';
-    final intro = parsed == null ? 'Gemma draft · Check before saving\n'
-        : original == null ? '' : 'Replace this and all later occurrences?\n';
-    return say(
-      '$intro${draft.title}\n${DateFormat.yMMMd().add_jm().format(start)} · ${draft.duration} min · ${draft.cadence.name}\n$detail',
-      draft,
-    );
+    return '$intro${draft.title}\n${DateFormat.yMMMd().add_jm().format(start)} · ${draft.duration} min · ${draft.cadence.name}\n$detail';
+  }
+
+  Future<ScheduleBook> schedules() => ScheduleBook.load();
+
+  // A draft edit updates the same message. A saved edit produces a new
+  // confirmation card, so Cancel never changes the active calendar.
+  Future<MessageRow> reviewEdit(CalendarRoutine rule,{MessageRow? draft,ScheduledItem? saved})async{
+    if((draft==null)==(saved==null))throw const FormatException('Choose a schedule to edit.');
+    final previous=draft==null?null:jsonDecode(draft['draft'] as String) as Map<String,dynamic>;
+    if(rule.id!=(previous?['series']??saved?.rule.id))throw const FormatException('Schedule mismatch.');
+    final now=DateTime.now();
+    final today=DateTime(now.year,now.month,now.day);
+    final from=saved==null?previous!['replaceFrom'] as String?:
+        dayKey(saved.date.isBefore(today)?today:saved.date);
+    final encoded=jsonEncode({
+      ...ScheduleBook.data(rule),
+      if(rule.id.isNotEmpty)...{
+        'revision':previous?['revision']??saved?.revision,'replaceFrom':from,
+      },
+    });
+    final intro=rule.id.isEmpty?'Updated draft · Check before saving\n':
+      'Replace the schedule from $from onward, including later edits?\n';
+    final body=await _summary(rule,intro);
+    final db=await _db.database;
+    return db.transaction((tx) async{
+      if(draft==null)return _append(tx,body,actionPrompt:encoded);
+      final updates={'body':body,'draft':encoded};
+      final count=await tx.update('crew_messages',updates,
+        where:'id=? AND draft=? AND decision IS NULL',whereArgs:[draft['id'],draft['draft']]);
+      if(count!=1)throw const FormatException('That draft changed. Reopen it to edit.');
+      return {...draft,...updates};
+    });
   }
 
   static String commandFor(String text) {
@@ -408,12 +441,13 @@ class CrewStore {
     return Activity.read(rows.single);
   }
 
-  Future<String> repeatActivity(MessageRow row, Activity item, String choice, {
+  Future<MessageRow> repeatActivity(MessageRow row, Activity item, String choice, {
     required int minute, required int duration, Set<int> weekdays = const {},
   }) async {
     final db = await _db.database;
     final decision = await db.transaction((tx) async {
       final now = DateTime.now();
+      final ids=<String>[];
       final skip = choice == 'later' || choice == 'never';
       var label = choice == 'never' ? 'Won’t ask again.' : 'Just logged.';
       if (!skip) {
@@ -428,49 +462,45 @@ class CrewStore {
               (cadence == Cadence.weekdays && date.weekday > 5)) {
             date = DateTime(date.year, date.month, date.day + 1);
           }
-          await _routines.writeIn(tx, CalendarRoutine('', item.title, date, cadence, minute, duration));
+          ids.add(await _routines.writeIn(tx, CalendarRoutine('', item.title, date, cadence, minute, duration)));
         }
         final names = times.map((day) => DateFormat.E().format(DateTime(2024, 1, day))).join(', ');
         final time = DateFormat.jm().format(DateTime(2024, 1, 1, 0, minute));
         label = 'Scheduled ${times.isEmpty ? choice : names} at $time.';
       }
-      final changed = await tx.update('crew_messages', {'decision': label},
+      final patch={'decision':label,if(!skip)'draft':jsonEncode({'ids':ids})};
+      final changed = await tx.update('crew_messages', patch,
           where: 'id = ? AND draft = ? AND decision IS NULL',
           whereArgs: [row['id'], 'activity:${item.id}']);
       if (changed != 1) throw const FormatException('Already handled.');
       await tx.insert('app_settings', {
         'key': 'repeat:${item.key}', 'value': skip ? choice : 'scheduled',
       }, conflictAlgorithm: ConflictAlgorithm.replace);
-      return label;
+      return {...row,...patch};
     });
     if (choice != 'later' && choice != 'never') await Reminders.refresh(ask: true);
     return decision;
   }
 
-  Future<void> decide(MessageRow row, bool save) async {
+  Future<MessageRow> decide(MessageRow row, bool save) async {
     final db = await _db.database;
-    await db.transaction((tx) async {
+    final result=await db.transaction<MessageRow>((tx) async {
+      final patch={'decision':save?'Saved to calendar':'Cancelled'};
+      if(save){
+        final data=jsonDecode(row['draft'] as String) as Map<String,dynamic>;
+        final draft=CalendarRoutine.read(data);
+        final id=await ScheduleBook.commit(tx,draft,data);
+        patch['draft']=jsonEncode({...ScheduleBook.data(draft),'series':id});
+      }
       final changed = await tx.update(
-        'crew_messages',
-        {'decision': save ? 'Saved to calendar' : 'Cancelled'},
-        where: 'id = ? AND decision IS NULL AND draft IS NOT NULL',
-        whereArgs: [row['id']],
+        'crew_messages',patch,
+        where: 'id = ? AND decision IS NULL AND draft = ?',
+        whereArgs: [row['id'],row['draft']],
       );
-      if (changed != 1) {
-        throw const FormatException('This request has already been handled.');
-      }
-      if (save) {
-        final draft = CalendarRoutine.read(
-          jsonDecode(row['draft'] as String) as Map<String, dynamic>,
-        );
-        if (dayKey(draft.effective).compareTo(dayKey(DateTime.now())) < 0) {
-          throw const FormatException(
-            'That day has passed. Send a new request.',
-          );
-        }
-        await _routines.writeIn(tx, draft);
-      }
+      if(changed!=1) throw const FormatException('This request changed or was already handled.');
+      return {...row,...patch};
     });
-    if (save) await Reminders.refresh(ask: true);
+    if(save) await Reminders.refresh(ask:true);
+    return result;
   }
 }
