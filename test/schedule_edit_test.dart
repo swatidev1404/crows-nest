@@ -226,6 +226,24 @@ void main() {
     },
   );
 
+  testWidgets(
+    'The Schedules shortcut opens the list and loads the selected series',
+    (tester) async {
+      await tester.pumpWidget(MaterialApp(home: CrewChat(store: _Chat(true))));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Schedules'));
+      await tester.pumpAndSettle();
+      expect(find.text('Schedules'), findsOneWidget);
+      expect(find.text('Morning walk'), findsOneWidget);
+      await tester.tap(
+        find.descendant(of: find.byType(ListTile), matching: find.text('Edit')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Edit schedule'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   for (final saved in [true, false]) {
     testWidgets(
       'Edit on ${saved ? "saved" : "draft"} card opens details and cancel keeps chat',

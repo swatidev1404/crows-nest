@@ -893,7 +893,7 @@ class _CrewChatState extends State<CrewChat> with WidgetsBindingObserver {
                 if (Reminders.supported && widget.store == null)
                   const ReminderPermissionCard(),
                 activityControls(locked),
-                if (busy)
+                if (busy && ModalRoute.isCurrentOf(context) == true)
                   const LinearProgressIndicator(minHeight: 2)
                 else
                   const Divider(height: 2),
